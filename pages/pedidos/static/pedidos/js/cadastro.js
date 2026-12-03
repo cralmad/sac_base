@@ -1154,6 +1154,9 @@ function renderAvaliacao(av = null) {
     setVal('av-email-enviado', '');
     setVal('av-email-enviado-em', '');
     setVal('av-email-tentativas', '');
+    setVal('av-sms-enviado', '');
+    setVal('av-sms-enviado-em', '');
+    setVal('av-sms-tentativas', '');
     setVal('av-link-ativo', '');
     setVal('av-respondido-em', '');
     setVal('av-p1', '');
@@ -1173,6 +1176,9 @@ function renderAvaliacao(av = null) {
   setVal('av-email-enviado', av.email_enviado ? 'Sim' : 'Não');
   setVal('av-email-enviado-em', formatarDataHoraIso(av.email_enviado_em));
   setVal('av-email-tentativas', av.email_tentativas ?? 0);
+  setVal('av-sms-enviado', av.sms_enviado ? 'Sim' : 'Não');
+  setVal('av-sms-enviado-em', formatarDataHoraIso(av.sms_enviado_em));
+  setVal('av-sms-tentativas', av.sms_tentativas ?? 0);
   setVal('av-link-ativo', av.link_ativo ? 'Sim' : 'Não');
   setVal('av-respondido-em', formatarDataHoraIso(av.respondido_em));
   setVal('av-p1', av.p1_entrega_no_prazo || '');

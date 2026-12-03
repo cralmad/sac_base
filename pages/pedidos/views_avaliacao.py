@@ -18,6 +18,7 @@ from pages.pedidos.services.avaliacao_envio import (
     pedido_telefone_sms,
     pedido_tem_email,
     pedido_tem_telefone,
+    q_avaliacao_enviada_algum_canal,
     qs_pedidos_elegiveis_fila,
 )
 from pages.pedidos.services.avaliacao_link import resolver_avaliacao_por_token
@@ -250,10 +251,10 @@ def relatorio_avaliacao_view(request):
             qs = qs.filter(sms_enviado=True)
         elif status == "sms_nao_enviado":
             qs = qs.filter(sms_enviado=False)
-        elif status == "enviado":
-            qs = qs.filter(email_enviado=True)
-        elif status == "nao_enviado":
-            qs = qs.filter(email_enviado=False)
+        elif status in ("enviado", "enviado_qualquer"):
+            qs = qs.filter(q_avaliacao_enviada_algum_canal())
+        elif status in ("nao_enviado", "nao_enviado_nenhum"):
+            qs = qs.filter(email_enviado=False, sms_enviado=False)
         registros = list(qs[:200])
         for av in registros:
             av.telefone_display = pedido_telefone_sms(av.pedido) or "-"

@@ -179,7 +179,7 @@ Uma **única execução** do comando: várias **rondas** releem pendentes com te
 | Serviço | `pages/pedidos/services/dashboard_avaliacao_respostas.py` — `montar_dashboard_avaliacao_respostas`, `validar_e_montar_dashboard_avaliacao_respostas`, `montar_sisvar_relatorio_avaliacao_dashboard_get` |
 | Front | `pages/pedidos/templates/relatorio_avaliacao_dashboard.html`, `pages/pedidos/static/pedidos/js/relatorio_avaliacao_dashboard.js` (Chart.js via jsDelivr, alinhado ao CSP) |
 
-**Regras (dashboard):** queryset base `qs_avaliacoes_periodo_anotada_motorista` em `relatorio_avaliacao_respostas.py` (período `prev_entrega`, motorista da tentativa); funil com `email_enviado` e `respondido_em`; agregados de perguntas só em respondidas. **Permissão:** `pedidos.view_relatorio_avaliacao`.
+**Regras (dashboard):** queryset base `qs_avaliacoes_periodo_anotada_motorista` em `relatorio_avaliacao_respostas.py` (período `prev_entrega`, motorista da tentativa); funil multi-canal com `email_enviado` **ou** `sms_enviado` (`q_avaliacao_enviada_algum_canal`) e `respondido_em` (taxa sobre enviados por qualquer canal; KPIs separam contagens e-mail/SMS); agregados de perguntas só em respondidas. **Permissão:** `pedidos.view_relatorio_avaliacao`.
 
 ---
 

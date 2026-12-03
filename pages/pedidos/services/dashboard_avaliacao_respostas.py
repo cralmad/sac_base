@@ -1,4 +1,4 @@
-"""Dashboard de avaliações: funil e-mail × resposta e agregados por pergunta."""
+"""Dashboard de avaliações: funil multi-canal (e-mail/SMS) × resposta e agregados por pergunta."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from django.db.models import Avg, Count, Q
 
+from pages.pedidos.services.avaliacao_envio import q_avaliacao_enviada_algum_canal
 from pages.pedidos.services.relatorio_avaliacao_respostas import (
     PERGUNTAS_AVALIACAO_META,
     _CAMPO_MODELO_POR_CHAVE,
@@ -106,17 +107,22 @@ def montar_dashboard_avaliacao_respostas(
         filial_ativa, data_ini, data_fim, motorista_id=motorista_id
     )
 
+    q_enviado = q_avaliacao_enviada_algum_canal()
     funil_agg = qs_base.aggregate(
         n_email_enviado=Count("id", filter=Q(email_enviado=True)),
+        n_sms_enviado=Count("id", filter=Q(sms_enviado=True)),
+        n_enviado=Count("id", filter=q_enviado),
         n_respondido=Count("id", filter=Q(respondido_em__isnull=False)),
         n_respondido_e_enviado=Count(
             "id",
-            filter=Q(email_enviado=True, respondido_em__isnull=False),
+            filter=q_enviado & Q(respondido_em__isnull=False),
         ),
     )
     n_email = int(funil_agg["n_email_enviado"] or 0)
+    n_sms = int(funil_agg["n_sms_enviado"] or 0)
+    n_enviado = int(funil_agg["n_enviado"] or 0)
     n_resp_env = int(funil_agg["n_respondido_e_enviado"] or 0)
-    taxa = _pct(n_resp_env, n_email)
+    taxa = _pct(n_resp_env, n_enviado)
     pct_nao = round(100.0 - taxa, 1) if taxa is not None else None
 
     qs_resp = qs_base.filter(respondido_em__isnull=False)
@@ -186,7 +192,9 @@ def montar_dashboard_avaliacao_respostas(
         "periodo_texto": periodo_texto,
         "perguntas_meta": PERGUNTAS_AVALIACAO_META,
         "funil": {
+            "n_enviado": n_enviado,
             "n_email_enviado": n_email,
+            "n_sms_enviado": n_sms,
             "n_respondido": int(funil_agg["n_respondido"] or 0),
             "n_respondido_e_enviado": n_resp_env,
             "taxa_resposta_sobre_enviadas_pct": taxa,

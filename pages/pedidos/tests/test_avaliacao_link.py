@@ -144,21 +144,30 @@ class AvaliacaoLinkServiceTests(TestCase):
     def test_comando_default_nao_toca_email_enviado(self):
         p1 = self._pedido(601)
         p2 = self._pedido(602)
+        p3 = self._pedido(604)
         nao_enviado = AvaliacaoPedido.objects.create(
-            pedido=p1, token_publico=JWT_FAKE, email_enviado=False, link_ativo=True
+            pedido=p1, token_publico=JWT_FAKE, email_enviado=False, sms_enviado=False, link_ativo=True
         )
-        enviado = AvaliacaoPedido.objects.create(
+        enviado_email = AvaliacaoPedido.objects.create(
             pedido=p2,
             token_publico=JWT_FAKE + "x",
             email_enviado=True,
             link_ativo=True,
         )
+        enviado_sms = AvaliacaoPedido.objects.create(
+            pedido=p3,
+            token_publico=JWT_FAKE + "y",
+            sms_enviado=True,
+            link_ativo=True,
+        )
         out = StringIO()
         call_command("regenerar_tokens_avaliacao_curtos", stdout=out)
         nao_enviado.refresh_from_db()
-        enviado.refresh_from_db()
+        enviado_email.refresh_from_db()
+        enviado_sms.refresh_from_db()
         self.assertFalse(token_precisa_upgrade(nao_enviado.token_publico))
-        self.assertTrue(token_precisa_upgrade(enviado.token_publico))
+        self.assertTrue(token_precisa_upgrade(enviado_email.token_publico))
+        self.assertTrue(token_precisa_upgrade(enviado_sms.token_publico))
 
     def test_comando_force_invalida_jwt_enviado(self):
         pedido = self._pedido(603)

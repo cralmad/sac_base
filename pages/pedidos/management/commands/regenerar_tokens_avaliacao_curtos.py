@@ -9,14 +9,15 @@ from pages.pedidos.services.avaliacao_link import garantir_token_para_envio, tok
 class Command(BaseCommand):
     help = (
         "Substitui tokens longos/JWT de avaliações pendentes por tokens opacos curtos. "
-        "Por defeito só processa email_enviado=False (não invalida links já enviados)."
+        "Por defeito só processa avaliações ainda sem envio (email_enviado=False e "
+        "sms_enviado=False), para não invalidar links já enviados."
     )
 
     def add_arguments(self, parser):
         parser.add_argument(
             "--force",
             action="store_true",
-            help="Inclui avaliações com email_enviado=True (invalida links antigos na inbox).",
+            help="Inclui avaliações já enviadas por e-mail e/ou SMS (invalida links antigos).",
         )
         parser.add_argument(
             "--dry-run",
@@ -30,19 +31,19 @@ class Command(BaseCommand):
 
         qs = AvaliacaoPedido.objects.filter(link_ativo=True, respondido_em__isnull=True)
         if not force:
-            qs = qs.filter(email_enviado=False)
+            qs = qs.filter(email_enviado=False, sms_enviado=False)
 
         candidatos = [a for a in qs.iterator() if token_precisa_upgrade(a.token_publico)]
-        ja_enviados = sum(1 for a in candidatos if a.email_enviado)
+        ja_enviados = sum(1 for a in candidatos if a.email_enviado or a.sms_enviado)
 
         self.stdout.write(
             f"[regenerar_tokens_avaliacao_curtos] candidatos={len(candidatos)} "
-            f"(já enviados por e-mail={ja_enviados}, force={force}, dry_run={dry_run})"
+            f"(já enviados e-mail/SMS={ja_enviados}, force={force}, dry_run={dry_run})"
         )
         if force and ja_enviados:
             self.stdout.write(
                 self.style.WARNING(
-                    f"  Atenção: {ja_enviados} link(s) já enviado(s) por e-mail deixarão de funcionar."
+                    f"  Atenção: {ja_enviados} link(s) já enviado(s) (e-mail e/ou SMS) deixarão de funcionar."
                 )
             )
 

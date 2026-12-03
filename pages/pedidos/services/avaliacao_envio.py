@@ -24,6 +24,11 @@ PERM_EMAIL = "pedidos.send_email_avaliacao"
 PERM_SMS = "pedidos.send_sms_avaliacao"
 
 
+def q_avaliacao_enviada_algum_canal() -> Q:
+    """Pelo menos um canal de envio do link de avaliação concluiu com sucesso."""
+    return Q(email_enviado=True) | Q(sms_enviado=True)
+
+
 def pedido_tem_email(pedido) -> bool:
     return bool((pedido.email_dest or "").strip())
 

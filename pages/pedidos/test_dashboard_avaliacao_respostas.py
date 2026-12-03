@@ -73,10 +73,51 @@ class DashboardAvaliacaoRespostasTests(TestCase):
         )
 
         out = montar_dashboard_avaliacao_respostas(self.filial, self.d0, self.d1)
+        self.assertEqual(out["funil"]["n_enviado"], 2)
         self.assertEqual(out["funil"]["n_email_enviado"], 2)
+        self.assertEqual(out["funil"]["n_sms_enviado"], 0)
         self.assertEqual(out["funil"]["n_respondido_e_enviado"], 1)
         self.assertEqual(out["funil"]["taxa_resposta_sobre_enviadas_pct"], 50.0)
         self.assertEqual(out["funil"]["pct_nao_respondeu_sobre_enviadas"], 50.0)
+
+    def test_funil_considera_sms_como_envio(self):
+        p1 = self._pedido(511, self.d0)
+        TentativaEntrega.objects.create(
+            pedido=p1, data_tentativa=self.d0, estado="completed", motorista=self.mot_a
+        )
+        AvaliacaoPedido.objects.create(
+            pedido=p1,
+            sms_enviado=True,
+            respondido_em=timezone.now(),
+            p3_educacao_simpatia=4,
+        )
+        p2 = self._pedido(512, self.d0)
+        TentativaEntrega.objects.create(
+            pedido=p2, data_tentativa=self.d0, estado="completed", motorista=self.mot_a
+        )
+        AvaliacaoPedido.objects.create(
+            pedido=p2,
+            email_enviado=True,
+            sms_enviado=True,
+            respondido_em=None,
+        )
+        p3 = self._pedido(513, self.d0)
+        TentativaEntrega.objects.create(
+            pedido=p3, data_tentativa=self.d0, estado="completed", motorista=self.mot_a
+        )
+        AvaliacaoPedido.objects.create(
+            pedido=p3,
+            email_enviado=False,
+            sms_enviado=False,
+            respondido_em=None,
+        )
+
+        out = montar_dashboard_avaliacao_respostas(self.filial, self.d0, self.d1)
+        self.assertEqual(out["funil"]["n_enviado"], 2)
+        self.assertEqual(out["funil"]["n_email_enviado"], 1)
+        self.assertEqual(out["funil"]["n_sms_enviado"], 2)
+        self.assertEqual(out["funil"]["n_respondido_e_enviado"], 1)
+        self.assertEqual(out["funil"]["taxa_resposta_sobre_enviadas_pct"], 50.0)
 
     def test_filtro_motorista(self):
         p1 = self._pedido(601, self.d0)
