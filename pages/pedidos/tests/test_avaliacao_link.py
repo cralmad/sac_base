@@ -141,7 +141,7 @@ class AvaliacaoLinkServiceTests(TestCase):
         self.assertFalse(av.link_ativo)
         self.assertIsNotNone(av.respondido_em)
 
-    def test_comando_default_nao_toca_email_enviado(self):
+    def test_comando_default_nao_toca_ja_enviados_email_ou_sms(self):
         p1 = self._pedido(601)
         p2 = self._pedido(602)
         p3 = self._pedido(604)

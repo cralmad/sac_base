@@ -11,14 +11,12 @@ from pages.pedidos.models import AvaliacaoPedido, estado_label
 from pages.pedidos.services.avaliacao_envio import (
     CANAL_EMAIL,
     CANAIS_VALIDOS,
-    aplicar_filtro_status_avaliacao_fila,
     canais_permitidos_user,
     enviar_avaliacao_canais,
     filtrar_canais_pedidos,
+    listar_avaliacoes_fila_relatorio,
     pedido_canais_disponiveis,
     pedido_telefone_sms,
-    pedido_tem_email,
-    pedido_tem_telefone,
     qs_pedidos_elegiveis_fila,
 )
 from pages.pedidos.services.avaliacao_link import resolver_avaliacao_por_token
@@ -229,25 +227,17 @@ def relatorio_avaliacao_view(request):
     filtro_aplicado = periodo_informado
 
     registros = []
-    # Tenant: nunca listar AvaliacaoPedido sem filial ativa (middleware normalmente garante).
-    if filtro_aplicado and filial_ativa:
-        qs = (
-            AvaliacaoPedido.objects.select_related("pedido")
-            .filter(selecionado_para_envio=True, pedido__filial=filial_ativa)
-            .order_by("-id")
+    erro_filtro = None
+    if filtro_aplicado:
+        registros, erro_filtro = listar_avaliacoes_fila_relatorio(
+            filial_ativa,
+            data_inicial=data_inicial,
+            data_final=data_final,
+            status=status,
+            pedido_ref=pedido_ref,
         )
-        if pedido_ref:
-            qs = qs.filter(pedido__pedido__icontains=pedido_ref)
-        if data_inicial:
-            qs = qs.filter(pedido__prev_entrega__gte=data_inicial)
-        if data_final:
-            qs = qs.filter(pedido__prev_entrega__lte=data_final)
-        qs = aplicar_filtro_status_avaliacao_fila(qs, status)
-        registros = list(qs[:200])
-        for av in registros:
-            av.telefone_display = pedido_telefone_sms(av.pedido) or "-"
-            av.tem_email = pedido_tem_email(av.pedido)
-            av.tem_telefone = pedido_tem_telefone(av.pedido)
+        if erro_filtro:
+            registros = []
 
     pode_enviar_email = bool(request.user.has_perm(PERMISSOES_AVALIACAO["enviar_email"]))
     pode_enviar_sms = bool(request.user.has_perm(PERMISSOES_AVALIACAO["enviar_sms"]))
@@ -258,6 +248,7 @@ def relatorio_avaliacao_view(request):
         "relatorio_avaliacao.html",
         {
             "registros": registros,
+            "erro_filtro": erro_filtro,
             "filtros": {
                 "pedido": pedido_ref,
                 "status": status,

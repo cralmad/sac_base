@@ -18,6 +18,7 @@ from pages.pedidos.services.avaliacao_envio import (
     canais_permitidos_user,
     enviar_avaliacao_canais,
     filtrar_canais_pedidos,
+    listar_avaliacoes_fila_relatorio,
     montar_sms_avaliacao,
     qs_pedidos_elegiveis_fila,
 )
@@ -149,6 +150,25 @@ class AvaliacaoEnvioTests(TestCase):
         AvaliacaoPedido.objects.create(
             pedido=p_outra, selecionado_para_envio=True, email_enviado=True
         )
+
+        regs, err = listar_avaliacoes_fila_relatorio(
+            self.filial,
+            data_inicial="2026-06-01",
+            data_final="2026-06-30",
+            status="enviado",
+        )
+        self.assertIsNone(err)
+        self.assertEqual({av.id for av in regs}, {av_local.id})
+
+        regs_sem, err_sem = listar_avaliacoes_fila_relatorio(
+            None,
+            data_inicial="2026-06-01",
+            data_final="2026-06-30",
+            status="enviado",
+        )
+        self.assertIsNone(regs_sem)
+        self.assertIsNotNone(err_sem)
+
         user = self._user_com_perms("view_relatorio_avaliacao")
         factory = RequestFactory()
         params = {
@@ -156,18 +176,6 @@ class AvaliacaoEnvioTests(TestCase):
             "data_final": "2026-06-30",
             "status": "enviado",
         }
-
-        req = factory.get("/app/logistica/relatorio_avaliacao/", params)
-        req.user = user
-        req.filial_ativa = self.filial
-        with patch("pages.pedidos.views_avaliacao.render") as mock_render:
-            from django.http import HttpResponse
-
-            mock_render.return_value = HttpResponse()
-            relatorio_avaliacao_view(req)
-            ctx = mock_render.call_args[0][2]
-        self.assertEqual({av.id for av in ctx["registros"]}, {av_local.id})
-
         req_sem = factory.get("/app/logistica/relatorio_avaliacao/", params)
         req_sem.user = user
         req_sem.filial_ativa = None
@@ -178,6 +186,7 @@ class AvaliacaoEnvioTests(TestCase):
             relatorio_avaliacao_view(req_sem)
             ctx_sem = mock_render.call_args[0][2]
         self.assertEqual(list(ctx_sem["registros"]), [])
+        self.assertTrue(ctx_sem["erro_filtro"])
 
     def test_montar_sms_exige_link_placeholder(self):
         pedido = self._pedido(710, fone_dest="912345678")
