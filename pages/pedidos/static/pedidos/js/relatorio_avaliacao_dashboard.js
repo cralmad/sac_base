@@ -143,17 +143,22 @@ function appendKpi(container, titulo, valor, subtitulo, { tituloHelp } = {}) {
   container.appendChild(col);
 }
 
+function nEnviadoFunil(funil) {
+  if (funil?.n_enviado != null) return Number(funil.n_enviado) || 0;
+  return Number(funil?.n_email_enviado ?? 0) || 0;
+}
+
 function renderFunilDonut(funil) {
   const canvas = document.getElementById('chart-funil');
   if (!canvas || !Chart) return;
-  const nEmail = funil?.n_email_enviado ?? 0;
+  const nEnviado = nEnviadoFunil(funil);
   const nOk = funil?.n_respondido_e_enviado ?? 0;
-  const pend = Math.max(0, nEmail - nOk);
+  const pend = Math.max(0, nEnviado - nOk);
   const legendaComTotais = (nome, n) => {
-    const pct = pctTexto(n, nEmail);
-    return nEmail > 0 ? `${nome}: ${n} (${pct})` : `${nome}: ${n}`;
+    const pct = pctTexto(n, nEnviado);
+    return nEnviado > 0 ? `${nome}: ${n} (${pct})` : `${nome}: ${n}`;
   };
-  if (nEmail <= 0) {
+  if (nEnviado <= 0) {
     chartInstances.push(
       new Chart(canvas, {
         type: 'doughnut',
@@ -425,12 +430,20 @@ function renderDashboard(data) {
   const f = data.funil || {};
   const meta = data.perguntas_meta || [];
 
-  appendKpi(kpiFunil, 'E-mails enviados', String(f.n_email_enviado ?? 0), '');
+  const nEnviado = nEnviadoFunil(f);
+  const nEmail = Number(f.n_email_enviado ?? 0) || 0;
+  const nSms = Number(f.n_sms_enviado ?? 0) || 0;
+  appendKpi(
+    kpiFunil,
+    'Enviados',
+    String(nEnviado),
+    `E-mail: ${nEmail} · SMS: ${nSms}`,
+  );
   appendKpi(
     kpiFunil,
     'Taxa resposta',
     f.taxa_resposta_sobre_enviadas_pct != null ? `${f.taxa_resposta_sobre_enviadas_pct}%` : '—',
-    'Sobre enviados',
+    'Sobre enviados (e-mail e/ou SMS)',
   );
   appendKpi(
     kpiFunil,
@@ -510,7 +523,7 @@ form?.addEventListener('submit', async (e) => {
       return;
     }
     const tem =
-      (data.funil?.n_email_enviado > 0) ||
+      nEnviadoFunil(data.funil) > 0 ||
       (data.total_respondidas > 0) ||
       (data.perguntas_resumo || []).some((p) => p.n > 0);
     if (!tem) {

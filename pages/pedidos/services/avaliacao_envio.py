@@ -24,6 +24,90 @@ PERM_EMAIL = "pedidos.send_email_avaliacao"
 PERM_SMS = "pedidos.send_sms_avaliacao"
 
 
+def q_avaliacao_enviada_algum_canal() -> Q:
+    """Pelo menos um canal de envio do link de avaliação concluiu com sucesso."""
+    return Q(email_enviado=True) | Q(sms_enviado=True)
+
+
+LIMITE_RELATORIO_FILA_AVALIACAO = 200
+
+
+def aplicar_filtro_status_avaliacao_fila(qs: QuerySet, status: str) -> QuerySet:
+    """
+    Filtros de status do relatório de fila de avaliação.
+
+    - `enviado` / `enviado_qualquer`: e-mail **ou** SMS enviado
+    - `nao_enviado` / `nao_enviado_nenhum`: nenhum canal enviado
+    - `email_*` / `sms_*`: canal específico (independente do outro)
+    - `respondido` / `pendente`: resposta do destinatário
+    """
+    status = (status or "").strip()
+    if not status:
+        return qs
+    if status == "respondido":
+        return qs.filter(respondido_em__isnull=False)
+    if status == "pendente":
+        return qs.filter(respondido_em__isnull=True)
+    if status == "email_enviado":
+        return qs.filter(email_enviado=True)
+    if status == "email_nao_enviado":
+        return qs.filter(email_enviado=False)
+    if status == "sms_enviado":
+        return qs.filter(sms_enviado=True)
+    if status == "sms_nao_enviado":
+        return qs.filter(sms_enviado=False)
+    if status in ("enviado", "enviado_qualquer"):
+        return qs.filter(q_avaliacao_enviada_algum_canal())
+    if status in ("nao_enviado", "nao_enviado_nenhum"):
+        return qs.filter(email_enviado=False, sms_enviado=False)
+    return qs
+
+
+def listar_avaliacoes_fila_relatorio(
+    filial_ativa,
+    *,
+    data_inicial: str,
+    data_final: str,
+    status: str = "",
+    pedido_ref: str = "",
+    limite: int = LIMITE_RELATORIO_FILA_AVALIACAO,
+) -> tuple[list[AvaliacaoPedido] | None, str | None]:
+    """
+    Lista avaliações da fila (tenant obrigatório) para o relatório manual.
+    Retorna (registros, None) ou (None, mensagem_erro).
+    """
+    from sac_base.coercion import parse_date
+
+    if not filial_ativa:
+        return None, "Filial ativa não encontrada na sessão."
+
+    dt_ini = parse_date((data_inicial or "").strip())
+    dt_fim = parse_date((data_final or "").strip())
+    if not dt_ini or not dt_fim:
+        return None, "Data inválida."
+
+    qs = (
+        AvaliacaoPedido.objects.select_related("pedido")
+        .filter(
+            selecionado_para_envio=True,
+            pedido__filial=filial_ativa,
+            pedido__prev_entrega__range=(dt_ini, dt_fim),
+        )
+        .order_by("-id")
+    )
+    pedido_ref = (pedido_ref or "").strip()
+    if pedido_ref:
+        qs = qs.filter(pedido__pedido__icontains=pedido_ref)
+    qs = aplicar_filtro_status_avaliacao_fila(qs, status)
+
+    registros = list(qs[: max(1, int(limite))])
+    for av in registros:
+        av.telefone_display = pedido_telefone_sms(av.pedido) or "-"
+        av.tem_email = pedido_tem_email(av.pedido)
+        av.tem_telefone = pedido_tem_telefone(av.pedido)
+    return registros, None
+
+
 def pedido_tem_email(pedido) -> bool:
     return bool((pedido.email_dest or "").strip())
 

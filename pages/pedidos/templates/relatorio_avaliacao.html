@@ -24,8 +24,10 @@
         <option value="" {% if not filtros.status %}selected{% endif %}>Todos</option>
         <option value="respondido" {% if filtros.status == "respondido" %}selected{% endif %}>Respondido</option>
         <option value="pendente" {% if filtros.status == "pendente" %}selected{% endif %}>Pendente resposta</option>
-        <option value="email_enviado" {% if filtros.status == "email_enviado" or filtros.status == "enviado" %}selected{% endif %}>E-mail enviado</option>
-        <option value="email_nao_enviado" {% if filtros.status == "email_nao_enviado" or filtros.status == "nao_enviado" %}selected{% endif %}>E-mail não enviado</option>
+        <option value="enviado" {% if filtros.status == "enviado" or filtros.status == "enviado_qualquer" %}selected{% endif %}>Enviado (e-mail ou SMS)</option>
+        <option value="nao_enviado" {% if filtros.status == "nao_enviado" or filtros.status == "nao_enviado_nenhum" %}selected{% endif %}>Não enviado (nenhum canal)</option>
+        <option value="email_enviado" {% if filtros.status == "email_enviado" %}selected{% endif %}>E-mail enviado</option>
+        <option value="email_nao_enviado" {% if filtros.status == "email_nao_enviado" %}selected{% endif %}>E-mail não enviado</option>
         <option value="sms_enviado" {% if filtros.status == "sms_enviado" %}selected{% endif %}>SMS enviado</option>
         <option value="sms_nao_enviado" {% if filtros.status == "sms_nao_enviado" %}selected{% endif %}>SMS não enviado</option>
       </select>
@@ -64,6 +66,10 @@
     </div>
     {% endif %}
   </form>
+
+  {% if erro_filtro %}
+  <div class="alert alert-warning" role="alert">{{ erro_filtro }}</div>
+  {% endif %}
 
   <div class="table-responsive">
     <table class="table table-sm table-bordered align-middle">
