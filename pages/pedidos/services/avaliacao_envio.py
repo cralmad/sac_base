@@ -29,6 +29,37 @@ def q_avaliacao_enviada_algum_canal() -> Q:
     return Q(email_enviado=True) | Q(sms_enviado=True)
 
 
+def aplicar_filtro_status_avaliacao_fila(qs: QuerySet, status: str) -> QuerySet:
+    """
+    Filtros de status do relatório de fila de avaliação.
+
+    - `enviado` / `enviado_qualquer`: e-mail **ou** SMS enviado
+    - `nao_enviado` / `nao_enviado_nenhum`: nenhum canal enviado
+    - `email_*` / `sms_*`: canal específico (independente do outro)
+    - `respondido` / `pendente`: resposta do destinatário
+    """
+    status = (status or "").strip()
+    if not status:
+        return qs
+    if status == "respondido":
+        return qs.filter(respondido_em__isnull=False)
+    if status == "pendente":
+        return qs.filter(respondido_em__isnull=True)
+    if status == "email_enviado":
+        return qs.filter(email_enviado=True)
+    if status == "email_nao_enviado":
+        return qs.filter(email_enviado=False)
+    if status == "sms_enviado":
+        return qs.filter(sms_enviado=True)
+    if status == "sms_nao_enviado":
+        return qs.filter(sms_enviado=False)
+    if status in ("enviado", "enviado_qualquer"):
+        return qs.filter(q_avaliacao_enviada_algum_canal())
+    if status in ("nao_enviado", "nao_enviado_nenhum"):
+        return qs.filter(email_enviado=False, sms_enviado=False)
+    return qs
+
+
 def pedido_tem_email(pedido) -> bool:
     return bool((pedido.email_dest or "").strip())
 

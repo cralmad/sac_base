@@ -11,6 +11,7 @@ from pages.pedidos.models import AvaliacaoPedido, estado_label
 from pages.pedidos.services.avaliacao_envio import (
     CANAL_EMAIL,
     CANAIS_VALIDOS,
+    aplicar_filtro_status_avaliacao_fila,
     canais_permitidos_user,
     enviar_avaliacao_canais,
     filtrar_canais_pedidos,
@@ -18,7 +19,6 @@ from pages.pedidos.services.avaliacao_envio import (
     pedido_telefone_sms,
     pedido_tem_email,
     pedido_tem_telefone,
-    q_avaliacao_enviada_algum_canal,
     qs_pedidos_elegiveis_fila,
 )
 from pages.pedidos.services.avaliacao_link import resolver_avaliacao_por_token
@@ -229,32 +229,20 @@ def relatorio_avaliacao_view(request):
     filtro_aplicado = periodo_informado
 
     registros = []
-    if filtro_aplicado:
-        qs = AvaliacaoPedido.objects.select_related("pedido").filter(selecionado_para_envio=True).order_by("-id")
-        if filial_ativa:
-            qs = qs.filter(pedido__filial=filial_ativa)
+    # Tenant: nunca listar AvaliacaoPedido sem filial ativa (middleware normalmente garante).
+    if filtro_aplicado and filial_ativa:
+        qs = (
+            AvaliacaoPedido.objects.select_related("pedido")
+            .filter(selecionado_para_envio=True, pedido__filial=filial_ativa)
+            .order_by("-id")
+        )
         if pedido_ref:
             qs = qs.filter(pedido__pedido__icontains=pedido_ref)
         if data_inicial:
             qs = qs.filter(pedido__prev_entrega__gte=data_inicial)
         if data_final:
             qs = qs.filter(pedido__prev_entrega__lte=data_final)
-        if status == "respondido":
-            qs = qs.filter(respondido_em__isnull=False)
-        elif status == "pendente":
-            qs = qs.filter(respondido_em__isnull=True)
-        elif status == "email_enviado":
-            qs = qs.filter(email_enviado=True)
-        elif status == "email_nao_enviado":
-            qs = qs.filter(email_enviado=False)
-        elif status == "sms_enviado":
-            qs = qs.filter(sms_enviado=True)
-        elif status == "sms_nao_enviado":
-            qs = qs.filter(sms_enviado=False)
-        elif status in ("enviado", "enviado_qualquer"):
-            qs = qs.filter(q_avaliacao_enviada_algum_canal())
-        elif status in ("nao_enviado", "nao_enviado_nenhum"):
-            qs = qs.filter(email_enviado=False, sms_enviado=False)
+        qs = aplicar_filtro_status_avaliacao_fila(qs, status)
         registros = list(qs[:200])
         for av in registros:
             av.telefone_display = pedido_telefone_sms(av.pedido) or "-"
