@@ -8,6 +8,7 @@
 .rf-filtros { background: #f8f9fa; border-radius: .5rem; padding: 1rem; }
 .rf-tabela-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 table.rf-tabela { width: 100%; border-collapse: collapse; font-size: .82rem; min-width: 960px; }
+table.rf-tabela.rf-com-custo { min-width: 1120px; }
 table.rf-tabela th {
   background: #e9f0f7;
   color: #1a3a5c;
@@ -40,6 +41,7 @@ table.rf-tabela tfoot td {
   border: 1px solid #c8d8e8;
 }
 table.rf-tabela tfoot .rf-sub { font-weight: 600; }
+.rf-th-saidas { background: #f7eee8 !important; color: #5c3a1a !important; }
 
 @media print {
   @page { size: A4 landscape; margin: 6mm 8mm; }
@@ -92,7 +94,16 @@ table.rf-tabela tfoot .rf-sub { font-weight: 600; }
         <label class="form-label mb-0" for="rf-data-fim">Data final *</label>
         <input type="date" id="rf-data-fim" class="form-control" required>
       </div>
-      <div class="col-12 col-md-5 d-flex flex-wrap gap-2 align-items-end">
+      <div class="col-12 col-md-3">
+        <div class="form-check mb-1">
+          <input class="form-check-input" type="checkbox" id="rf-custo-operacional">
+          <label class="form-check-label" for="rf-custo-operacional">
+            Exibir custo operacional
+          </label>
+        </div>
+        <div class="form-text">Inclui saídas (RF) e rateio de custos fixos no resumo.</div>
+      </div>
+      <div class="col-12 col-md-3 d-flex flex-wrap gap-2 align-items-end">
         <button type="submit" class="btn btn-primary" id="rf-btn-buscar">
           <i class="bi bi-search me-1"></i>Buscar
         </button>
@@ -108,12 +119,12 @@ table.rf-tabela tfoot .rf-sub { font-weight: 600; }
 
   <div id="rf-resultado">
     <div class="rf-tabela-scroll d-none" id="rf-tabela-wrapper">
-      <table class="rf-tabela table-bordered mb-0">
+      <table class="rf-tabela table-bordered mb-0" id="rf-tabela">
         <thead>
           <tr id="rf-linha-resumo" class="d-none">
             <th colspan="7" id="rf-celula-resumo" class="rf-th-resumo" scope="colgroup"></th>
           </tr>
-          <tr>
+          <tr id="rf-cabecalhos">
             <th>Data</th>
             <th>Pedidos</th>
             <th>Ligeiro <small>Qtd. / Valor</small></th>

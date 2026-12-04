@@ -1,4 +1,4 @@
-"""Relatório de Fechamento — agregação, exceções e RF ENTRADA."""
+"""Relatório de Fechamento — agregação, exceções, RF ENTRADA/SAÍDA e custo operacional."""
 
 import importlib.util
 from datetime import date
@@ -8,8 +8,13 @@ from django.test import TestCase
 from django.utils import timezone
 
 from pages.core.models import Pais
-from pages.filial.models import Filial
-from pages.financeiro.models import PlanoContas, RegistroFinanceiro, RegistroFinanceiroTipo
+from pages.filial.models import Filial, FilialConfig
+from pages.financeiro.models import (
+    PlanoContas,
+    RegistroFinanceiro,
+    RegistroFinanceiroStatus,
+    RegistroFinanceiroTipo,
+)
 from pages.logistica_config.models import (
     ConfiguracaoLogistica,
     DataExcecaoConfigLogistica,
@@ -53,6 +58,9 @@ class RelatorioFechamentoServiceTests(TestCase):
         cls.plano = PlanoContas.objects.filter(codigo="1.1.1.1").first()
         if not cls.plano:
             raise RuntimeError("PlanoContas seed 1.1.1.1 necessário para testes.")
+        cls.plano_despesa = PlanoContas.objects.filter(codigo="2.1.1.1").first()
+        if not cls.plano_despesa:
+            raise RuntimeError("PlanoContas seed 2.1.1.1 necessário para testes.")
 
     def setUp(self):
         self.cfg = ConfiguracaoLogistica.objects.create(
@@ -308,3 +316,170 @@ class RelatorioFechamentoServiceTests(TestCase):
         self.assertIsInstance(ws.cell(row=data_row, column=3).value, int)
         val_ligeiro = ws.cell(row=data_row, column=4).value
         self.assertIsInstance(val_ligeiro, (int, float))
+
+    def _rf(self, tipo, valor, dt, *, obs="", status=RegistroFinanceiroStatus.ABERTO, plano=None):
+        return RegistroFinanceiro.objects.create(
+            filial=self.filial,
+            tipo=tipo,
+            status=status,
+            valor=valor,
+            valor_fat=Decimal("0"),
+            valor_rest=valor,
+            data_emissao=dt,
+            data_vencimento=dt,
+            plano_contas=plano or (
+                self.plano if tipo == RegistroFinanceiroTipo.ENTRADA else self.plano_despesa
+            ),
+            observacao=obs,
+        )
+
+    def test_ignora_rf_cancelado_entrada(self):
+        p = self._pedido(63001)
+        self._tentativa(p, self.d0)
+        self._rf(RegistroFinanceiroTipo.ENTRADA, Decimal("50.00"), self.d0, obs="ok")
+        self._rf(
+            RegistroFinanceiroTipo.ENTRADA,
+            Decimal("999.00"),
+            self.d0,
+            obs="cancelado",
+            status=RegistroFinanceiroStatus.CANCELADO,
+        )
+        payload, err = montar_relatorio_fechamento(self.filial, self.d0, self.d0)
+        self.assertIsNone(err)
+        self.assertEqual(len(payload["linhas"][0]["expresso"]), 1)
+        self.assertEqual(payload["totais"]["expresso_valor"], "50,00")
+        self.assertEqual(payload["valor_total_consolidado"], "84,00")
+
+    def test_dia_so_entrada_aparece_sem_tentativa(self):
+        self._rf(RegistroFinanceiroTipo.ENTRADA, Decimal("25.00"), self.d0, obs="órfão")
+        payload, err = montar_relatorio_fechamento(self.filial, self.d0, self.d0)
+        self.assertIsNone(err)
+        self.assertEqual(len(payload["linhas"]), 1)
+        linha = payload["linhas"][0]
+        self.assertEqual(linha["qtd_pedidos"], "0")
+        self.assertEqual(linha["ligeiro_quantidade"], "0")
+        self.assertEqual(linha["ligeiro_valor"], "0,00")
+        self.assertEqual(linha["expresso"][0]["valor"], "25,00")
+        self.assertEqual(payload["valor_total_consolidado"], "25,00")
+
+    def test_dia_so_saida_nao_aparece_modo_padrao(self):
+        self._rf(RegistroFinanceiroTipo.SAIDA, Decimal("10.00"), self.d0, obs="só saída")
+        payload, err = montar_relatorio_fechamento(self.filial, self.d0, self.d0)
+        self.assertIsNone(err)
+        self.assertEqual(payload["linhas"], [])
+        self.assertEqual(payload["valor_total_consolidado"], "0,00")
+        self.assertFalse(payload["custo_operacional"])
+
+    def test_custo_operacional_saidas_e_rateio_fixo(self):
+        FilialConfig.objects.update_or_create(
+            filial=self.filial,
+            defaults={"custos_fixos_mensais": Decimal("6000.00")},
+        )
+        p = self._pedido(64001)
+        self._tentativa(p, self.d0)
+        self._rf(RegistroFinanceiroTipo.SAIDA, Decimal("100.00"), self.d0, obs="combustível")
+        self._rf(RegistroFinanceiroTipo.SAIDA, Decimal("50.00"), self.d0, obs="pedágio")
+        self._rf(
+            RegistroFinanceiroTipo.SAIDA,
+            Decimal("999.00"),
+            self.d0,
+            obs="cancelada",
+            status=RegistroFinanceiroStatus.CANCELADO,
+        )
+        # Dia só com SAÍDA (sem tentativa): deve entrar no modo operacional.
+        self._rf(RegistroFinanceiroTipo.SAIDA, Decimal("20.00"), self.d1, obs="só saída")
+
+        payload, err = montar_relatorio_fechamento(
+            self.filial, self.d0, self.d1, custo_operacional=True
+        )
+        self.assertIsNone(err)
+        self.assertTrue(payload["custo_operacional"])
+        self.assertEqual(len(payload["linhas"]), 2)
+
+        linha0 = payload["linhas"][0]
+        self.assertEqual(linha0["saidas_quantidade"], "2")
+        self.assertEqual(linha0["saidas_valor"], "150,00")
+        linha1 = payload["linhas"][1]
+        self.assertEqual(linha1["qtd_pedidos"], "0")
+        self.assertEqual(linha1["saidas_quantidade"], "1")
+        self.assertEqual(linha1["saidas_valor"], "20,00")
+
+        self.assertEqual(payload["totais"]["saidas_quantidade"], "3")
+        self.assertEqual(payload["totais"]["saidas_valor"], "170,00")
+        # Receita: 1*4 + 3*10 = 34 (ligeiro+pesado do d0)
+        self.assertEqual(payload["valor_total_consolidado"], "34,00")
+
+        resumo = payload["resumo_operacional"]
+        self.assertEqual(resumo["dias_periodo"], 2)
+        # 6000 * 2 / 30 = 400
+        self.assertEqual(resumo["custos_fixos_rateados"], "400,00")
+        # 400 / 34 * 100 = 1176.4705... -> 1176,47
+        self.assertEqual(resumo["custos_fixos_percentual"], "1.176,47")
+        # saldo = 34 - 170 - 400 = -536
+        self.assertEqual(resumo["saldo"], "-536,00")
+
+    def test_xlsx_custo_operacional_inclui_colunas_saidas(self):
+        if importlib.util.find_spec("openpyxl") is None:
+            self.skipTest("openpyxl não instalado")
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+
+        FilialConfig.objects.update_or_create(
+            filial=self.filial,
+            defaults={"custos_fixos_mensais": Decimal("300.00")},
+        )
+        p = self._pedido(65001)
+        self._tentativa(p, self.d0)
+        self._rf(RegistroFinanceiroTipo.SAIDA, Decimal("15.50"), self.d0)
+
+        payload, err = montar_relatorio_fechamento(
+            self.filial, self.d0, self.d0, custo_operacional=True
+        )
+        self.assertIsNone(err)
+        data = gerar_xlsx_relatorio_fechamento(payload)
+        wb = load_workbook(BytesIO(data))
+        ws = wb.active
+        # linha 1 resumo, 2 vazia, 3 cabeçalho, 4 dados
+        headers = [c.value for c in ws[3]]
+        self.assertIn("Saídas Qtd", headers)
+        self.assertIn("Saídas Valor", headers)
+        data_row = 4
+        self.assertEqual(ws.cell(row=data_row, column=11).value, 1)
+        self.assertAlmostEqual(float(ws.cell(row=data_row, column=12).value), 15.5)
+        # rodapé: expresso valor (col 10) e saídas valor (col 12) numéricos
+        foot = ws.max_row
+        self.assertIsInstance(ws.cell(row=foot, column=10).value, (int, float))
+        self.assertAlmostEqual(float(ws.cell(row=foot, column=12).value), 15.5)
+
+    def test_percentual_custo_fixo_exemplo_usuario(self):
+        """6000 / 60000 = 10%; 6000 / 70000 ≈ 8,57% (2 casas)."""
+        FilialConfig.objects.update_or_create(
+            filial=self.filial,
+            defaults={"custos_fixos_mensais": Decimal("6000.00")},
+        )
+        # Força receita via ENTRADA órfã + zera unitários para isolar.
+        self.cfg.ligeiro_reservado = 0
+        self.cfg.pesado_reservado = 0
+        self.cfg.valor_unitario_ligeiro = Decimal("0")
+        self.cfg.valor_unitario_pesado = Decimal("0")
+        self.cfg.valor_excedente = Decimal("0")
+        self.cfg.save()
+
+        self._rf(RegistroFinanceiroTipo.ENTRADA, Decimal("60000.00"), self.d0)
+        # Período de 30 dias: rateio = 6000
+        payload, err = montar_relatorio_fechamento(
+            self.filial, date(2026, 6, 1), date(2026, 6, 30), custo_operacional=True
+        )
+        self.assertIsNone(err)
+        self.assertEqual(payload["valor_total_consolidado"], "60.000,00")
+        self.assertEqual(payload["resumo_operacional"]["custos_fixos_rateados"], "6.000,00")
+        self.assertEqual(payload["resumo_operacional"]["custos_fixos_percentual"], "10,00")
+
+        RegistroFinanceiro.objects.filter(filial=self.filial).delete()
+        self._rf(RegistroFinanceiroTipo.ENTRADA, Decimal("70000.00"), self.d0)
+        payload2, err2 = montar_relatorio_fechamento(
+            self.filial, date(2026, 6, 1), date(2026, 6, 30), custo_operacional=True
+        )
+        self.assertIsNone(err2)
+        self.assertEqual(payload2["resumo_operacional"]["custos_fixos_percentual"], "8,57")

@@ -267,6 +267,26 @@
             </div>
 
             <div class="col-12">
+              <h6 class="text-muted mb-0">Operação / Fechamento</h6>
+            </div>
+            <div class="col-12 col-md-4">
+              <label class="form-label mb-0 d-flex align-items-center gap-1" for="custos_fixos_mensais">
+                <span>Custos Fixos Mensais</span>
+                <span
+                  class="text-primary"
+                  role="button"
+                  tabindex="0"
+                  data-bs-toggle="tooltip"
+                  data-bs-placement="top"
+                  data-bs-title="Valor mensal dos custos fixos da operação. No Relatório de Fechamento o rateio usa sempre base de 30 dias: custo_fixo × dias_do_período ÷ 30. Não cadastre o mesmo valor também como RF de saída para evitar duplicidade no modo custo operacional.">
+                  <i class="bi bi-question-circle"></i>
+                </span>
+              </label>
+              <input type="text" id="custos_fixos_mensais" name="custos_fixos_mensais"
+                     class="form-control" inputmode="decimal" placeholder="0,00">
+            </div>
+
+            <div class="col-12">
               <h6 class="text-muted mb-0">Google Sheets — Devoluções</h6>
             </div>
 

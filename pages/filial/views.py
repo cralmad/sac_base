@@ -9,6 +9,7 @@ from django.shortcuts import redirect, render
 from pages.auditoria.models import AuditEvent
 from pages.auditoria.utils import diff_snapshots, registrar_auditoria, snapshot_instance
 from pages.core.models import Pais
+from sac_base.coercion import parse_decimal
 from sac_base.form_validador import SchemaValidator
 from sac_base.permissions_utils import build_action_permissions, extract_validation_messages, permission_denied_response
 from sac_base.sisvar_builders import build_error_payload, build_form_response, build_form_state, build_records_response, build_sisvar_payload, build_success_payload
@@ -59,6 +60,7 @@ def build_filial_campos_iniciais():
         "gsheets_sheet_name": "",
         "gsheets_spreadsheet_id_2": "",
         "gsheets_sheet_name_2": "",
+        "custos_fixos_mensais": "0,00",
     }
 
 
@@ -88,6 +90,7 @@ def serializar_form_filial(filial):
         gsheets_sheet_name = config.gsheets_sheet_name or ""
         gsheets_spreadsheet_id_2 = config.gsheets_spreadsheet_id_2 or ""
         gsheets_sheet_name_2 = config.gsheets_sheet_name_2 or ""
+        custos_fixos_mensais = f"{config.custos_fixos_mensais:.2f}".replace(".", ",")
     except FilialConfig.DoesNotExist:
         sms_padrao_1 = ""
         sms_padrao_2 = ""
@@ -101,6 +104,7 @@ def serializar_form_filial(filial):
         gsheets_sheet_name = ""
         gsheets_spreadsheet_id_2 = ""
         gsheets_sheet_name_2 = ""
+        custos_fixos_mensais = "0,00"
     return {
         "id": filial.id,
         "codigo": filial.codigo,
@@ -125,6 +129,7 @@ def serializar_form_filial(filial):
         "gsheets_sheet_name": gsheets_sheet_name,
         "gsheets_spreadsheet_id_2": gsheets_spreadsheet_id_2,
         "gsheets_sheet_name_2": gsheets_sheet_name_2,
+        "custos_fixos_mensais": custos_fixos_mensais,
     }
 
 
@@ -160,6 +165,7 @@ def cadastro_filial_view(request):
             "gsheets_sheet_name": {"type": "string", "maxlength": 100, "required": False, "value": ""},
             "gsheets_spreadsheet_id_2": {"type": "string", "maxlength": 200, "required": False, "value": ""},
             "gsheets_sheet_name_2": {"type": "string", "maxlength": 100, "required": False, "value": ""},
+            "custos_fixos_mensais": {"type": "string", "required": False, "value": "0,00"},
         },
         nome_form_cons: {
             "codigo_cons": {"type": "string", "maxlength": 20, "required": False, "value": ""},
@@ -347,6 +353,29 @@ def cadastro_filial_view(request):
     gsheets_sheet_name = (campos.get("gsheets_sheet_name") or "").strip() or None
     gsheets_spreadsheet_id_2 = (campos.get("gsheets_spreadsheet_id_2") or "").strip() or None
     gsheets_sheet_name_2 = (campos.get("gsheets_sheet_name_2") or "").strip() or None
+    _custos_raw = (campos.get("custos_fixos_mensais") or "").strip()
+    if not _custos_raw:
+        custos_fixos_mensais = Decimal("0")
+    else:
+        # Aceita "6000,00" / "6000.00" e milhar pt-BR "6.000,00".
+        if "," in _custos_raw:
+            custos_fixos_mensais = parse_decimal(
+                _custos_raw.replace(".", "").replace(",", "."),
+                context="form",
+            )
+        else:
+            custos_fixos_mensais = parse_decimal(_custos_raw, context="form")
+        if custos_fixos_mensais is None:
+            return JsonResponse(
+                build_error_payload("Custos fixos mensais inválidos."),
+                status=400,
+            )
+        if custos_fixos_mensais < 0:
+            return JsonResponse(
+                build_error_payload("Custos fixos mensais não podem ser negativos."),
+                status=400,
+            )
+        custos_fixos_mensais = custos_fixos_mensais.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     FilialConfig.objects.update_or_create(
         filial=filial,
         defaults={
@@ -362,6 +391,7 @@ def cadastro_filial_view(request):
             "gsheets_sheet_name": gsheets_sheet_name,
             "gsheets_spreadsheet_id_2": gsheets_spreadsheet_id_2,
             "gsheets_sheet_name_2": gsheets_sheet_name_2,
+            "custos_fixos_mensais": custos_fixos_mensais,
         },
     )
 

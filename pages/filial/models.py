@@ -132,6 +132,15 @@ class FilialConfig(models.Model):
         blank=True,
         help_text="Conta Google Workspace cuja inbox é pesquisada (domain-wide delegation).",
     )
+    custos_fixos_mensais = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=0,
+        help_text=(
+            "Custos fixos mensais da operação. Base sempre de 30 dias para rateio "
+            "no Relatório de Fechamento (custo_fixo × dias_do_período / 30)."
+        ),
+    )
 
     class Meta:
         db_table = "filial_config"

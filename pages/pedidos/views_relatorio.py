@@ -990,19 +990,29 @@ PERMISSOES_FECHAMENTO = {
 }
 
 
+def _bool_filtro(valor) -> bool:
+    if isinstance(valor, bool):
+        return valor
+    if valor is None:
+        return False
+    s = str(valor).strip().lower()
+    return s in ("1", "true", "sim", "on", "yes")
+
+
 def _filtros_relatorio_fechamento_ou_erro(request):
-    """Extrai datas do POST SisVar; retorna (dt_ini, dt_fim, None) ou (None, None, JsonResponse)."""
+    """Extrai datas/flags do POST; retorna (dt_ini, dt_fim, custo_op, None) ou (None, None, False, JsonResponse)."""
     data = request.sisvar_front or {}
     filtros = data.get("filtros", {})
     data_inicial = (filtros.get("data_inicial") or "").strip()
     data_final = (filtros.get("data_final") or "").strip()
+    custo_operacional = _bool_filtro(filtros.get("custo_operacional"))
 
     if not data_inicial:
-        return None, None, JsonResponse(
+        return None, None, False, JsonResponse(
             {"success": False, "mensagem": "A data inicial é obrigatória."}, status=400,
         )
     if not data_final:
-        return None, None, JsonResponse(
+        return None, None, False, JsonResponse(
             {"success": False, "mensagem": "A data final é obrigatória."}, status=400,
         )
 
@@ -1010,19 +1020,19 @@ def _filtros_relatorio_fechamento_ou_erro(request):
         dt_ini = datetime.strptime(data_inicial, "%Y-%m-%d").date()
         dt_fim = datetime.strptime(data_final, "%Y-%m-%d").date()
     except ValueError:
-        return None, None, JsonResponse({"success": False, "mensagem": "Data inválida."}, status=400)
+        return None, None, False, JsonResponse({"success": False, "mensagem": "Data inválida."}, status=400)
 
     err_periodo = validar_periodo(dt_ini, dt_fim)
     if err_periodo:
-        return None, None, JsonResponse({"success": False, "mensagem": err_periodo}, status=400)
+        return None, None, False, JsonResponse({"success": False, "mensagem": err_periodo}, status=400)
 
     filial_ativa = getattr(request, "filial_ativa", None)
     if not filial_ativa:
-        return None, None, JsonResponse(
+        return None, None, False, JsonResponse(
             {"success": False, "mensagem": "Filial ativa não encontrada na sessão."}, status=403,
         )
 
-    return dt_ini, dt_fim, None
+    return dt_ini, dt_fim, custo_operacional, None
 
 
 @login_required
@@ -1036,12 +1046,14 @@ def relatorio_fechamento_view(request):
         )
         return render(request, "relatorio_fechamento.html")
 
-    dt_ini, dt_fim, err_resp = _filtros_relatorio_fechamento_ou_erro(request)
+    dt_ini, dt_fim, custo_op, err_resp = _filtros_relatorio_fechamento_ou_erro(request)
     if err_resp is not None:
         return err_resp
 
     filial_ativa = request.filial_ativa
-    payload, err_msg = montar_relatorio_fechamento(filial_ativa, dt_ini, dt_fim)
+    payload, err_msg = montar_relatorio_fechamento(
+        filial_ativa, dt_ini, dt_fim, custo_operacional=custo_op
+    )
     if err_msg:
         return JsonResponse({"success": False, "mensagem": err_msg}, status=400)
 
@@ -1053,12 +1065,14 @@ def relatorio_fechamento_view(request):
 @csrf_protect
 @require_POST
 def relatorio_fechamento_exportar_xlsx_view(request):
-    dt_ini, dt_fim, err_resp = _filtros_relatorio_fechamento_ou_erro(request)
+    dt_ini, dt_fim, custo_op, err_resp = _filtros_relatorio_fechamento_ou_erro(request)
     if err_resp is not None:
         return err_resp
 
     filial_ativa = request.filial_ativa
-    payload, err_msg = montar_relatorio_fechamento(filial_ativa, dt_ini, dt_fim)
+    payload, err_msg = montar_relatorio_fechamento(
+        filial_ativa, dt_ini, dt_fim, custo_operacional=custo_op
+    )
     if err_msg:
         return JsonResponse({"success": False, "mensagem": err_msg}, status=400)
 

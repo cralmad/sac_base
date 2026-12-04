@@ -177,6 +177,10 @@ class RegistroFinanceiro(AuditFieldsMixin, models.Model):
         ordering = ["-created_at", "-id"]
         indexes = [
             models.Index(fields=["filial", "-created_at"]),
+            models.Index(
+                fields=["filial", "tipo", "data_emissao"],
+                name="rf_filial_tipo_emissao_idx",
+            ),
             models.Index(fields=["contraparte_content_type", "contraparte_object_id"]),
             models.Index(fields=["referencia_content_type", "referencia_object_id"]),
         ]
