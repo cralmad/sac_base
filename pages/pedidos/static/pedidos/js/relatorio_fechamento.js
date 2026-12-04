@@ -12,19 +12,25 @@ const URL_EXPORTAR_XLSX = root?.dataset?.urlExportarXlsx ?? '';
 const form = document.getElementById('rf-form');
 const inpIni = document.getElementById('rf-data-ini');
 const inpFim = document.getElementById('rf-data-fim');
+const chkCustoOp = document.getElementById('rf-custo-operacional');
 const corpo = document.getElementById('rf-corpo');
 const tfoot = document.getElementById('rf-tfoot');
 const wrap = document.getElementById('rf-tabela-wrapper');
+const tabela = document.getElementById('rf-tabela');
 const vazio = document.getElementById('rf-vazio');
 const btnImprimir = document.getElementById('rf-btn-imprimir');
 const btnExportarXlsx = document.getElementById('rf-btn-exportar-xlsx');
 const linhaResumo = document.getElementById('rf-linha-resumo');
 const celulaResumo = document.getElementById('rf-celula-resumo');
+const cabecalhos = document.getElementById('rf-cabecalhos');
 
 /** Separador entre quantidade e valor (Ligeiro/Pesado) e entre lançamentos (Expresso). */
 const RF_SEP = ' | ';
 /** Entre observação e valor num mesmo lançamento Expresso. */
 const RF_SEP_OBS_VALOR = ' — ';
+
+const COLS_BASE = 7;
+const COLS_CUSTO = 9;
 
 function juntarQuantidadeValor(quantidade, valor) {
   const q = quantidade != null && quantidade !== '' ? String(quantidade) : '';
@@ -58,12 +64,71 @@ function renderCelulaExpresso(lista) {
   return cell;
 }
 
+function colunasAtuais(custoOp) {
+  return custoOp ? COLS_CUSTO : COLS_BASE;
+}
+
+function atualizarCabecalhos(custoOp) {
+  if (!cabecalhos) return;
+  cabecalhos.replaceChildren();
+
+  const defs = [
+    { text: 'Data' },
+    { text: 'Pedidos' },
+    { text: 'Ligeiro', small: 'Qtd. / Valor' },
+    { text: 'Pesado', small: 'Qtd. / Valor' },
+    { text: 'Reservados' },
+    { text: 'Excedentes' },
+    { text: 'Expresso', small: 'Obs. / Valor' },
+  ];
+  if (custoOp) {
+    defs.push(
+      { text: 'Saídas', small: 'Qtd.', className: 'rf-th-saidas' },
+      { text: 'Saídas Valor', className: 'rf-th-saidas' },
+    );
+  }
+
+  defs.forEach((def) => {
+    const th = document.createElement('th');
+    if (def.className) th.className = def.className;
+    th.appendChild(document.createTextNode(def.text));
+    if (def.small) {
+      const sm = document.createElement('small');
+      sm.textContent = def.small;
+      th.appendChild(sm);
+    }
+    cabecalhos.appendChild(th);
+  });
+
+  tabela?.classList.toggle('rf-com-custo', Boolean(custoOp));
+  if (celulaResumo) {
+    celulaResumo.colSpan = colunasAtuais(custoOp);
+  }
+}
+
 function atualizarResumoPeriodo(meta) {
   if (!linhaResumo || !celulaResumo) return;
   const p = meta?.periodo_texto;
+  const custoOp = Boolean(meta?.custo_operacional);
+  const resumoOp = meta?.resumo_operacional;
+
+  if (p && custoOp && resumoOp) {
+    linhaResumo.classList.remove('d-none');
+    celulaResumo.colSpan = COLS_CUSTO;
+    const pct = resumoOp.custos_fixos_percentual;
+    const pctTxt = pct != null && String(pct).length ? `${pct}%` : '—';
+    celulaResumo.textContent =
+      `Período: ${p} — Receita: ${resumoOp.receita || meta.valor_total_consolidado || ''} ` +
+      `— Saídas: ${resumoOp.saidas_valor || '0,00'} ` +
+      `— Custos fixos: ${resumoOp.custos_fixos_rateados || '0,00'} (${pctTxt}) ` +
+      `— Saldo: ${resumoOp.saldo || '0,00'}`;
+    return;
+  }
+
   const v = meta?.valor_total_consolidado;
   if (p && v != null && String(v).length) {
     linhaResumo.classList.remove('d-none');
+    celulaResumo.colSpan = COLS_BASE;
     celulaResumo.textContent = `Período: ${p} — ${v}`;
     return;
   }
@@ -71,7 +136,7 @@ function atualizarResumoPeriodo(meta) {
   celulaResumo.textContent = '';
 }
 
-function renderLinha(linha) {
+function renderLinha(linha, custoOp) {
   const tr = document.createElement('tr');
 
   const tdData = document.createElement('td');
@@ -102,10 +167,20 @@ function renderLinha(linha) {
 
   tr.appendChild(renderCelulaExpresso(linha.expresso));
 
+  if (custoOp) {
+    const tdSq = document.createElement('td');
+    tdSq.textContent = String(linha.saidas_quantidade ?? '0');
+    tr.appendChild(tdSq);
+
+    const tdSv = document.createElement('td');
+    tdSv.textContent = String(linha.saidas_valor ?? '0,00');
+    tr.appendChild(tdSv);
+  }
+
   return tr;
 }
 
-function renderRodape(totais) {
+function renderRodape(totais, custoOp) {
   if (!tfoot) return;
   tfoot.replaceChildren();
   if (!totais) {
@@ -147,6 +222,16 @@ function renderRodape(totais) {
   tdExp.textContent = String(totais.expresso_valor ?? '');
   tr.appendChild(tdExp);
 
+  if (custoOp) {
+    const tdSq = document.createElement('td');
+    tdSq.textContent = String(totais.saidas_quantidade ?? '0');
+    tr.appendChild(tdSq);
+
+    const tdSv = document.createElement('td');
+    tdSv.textContent = String(totais.saidas_valor ?? '0,00');
+    tr.appendChild(tdSv);
+  }
+
   tfoot.appendChild(tr);
 }
 
@@ -155,7 +240,17 @@ function alternarBotoesResultado(visivel) {
   btnExportarXlsx?.classList.toggle('d-none', !visivel);
 }
 
+function filtrosPayload() {
+  return {
+    data_inicial: inpIni.value,
+    data_final: inpFim.value,
+    custo_operacional: Boolean(chkCustoOp?.checked),
+  };
+}
+
 function renderTabela(linhas, totais, meta) {
+  const custoOp = Boolean(meta?.custo_operacional);
+  atualizarCabecalhos(custoOp);
   corpo.replaceChildren();
   atualizarResumoPeriodo(meta);
   if (!linhas || !linhas.length) {
@@ -163,19 +258,19 @@ function renderTabela(linhas, totais, meta) {
     wrap.classList.remove('d-none');
     const trV = document.createElement('tr');
     const tdV = document.createElement('td');
-    tdV.colSpan = 7;
+    tdV.colSpan = colunasAtuais(custoOp);
     tdV.className = 'text-muted text-center py-3';
     tdV.textContent = 'Nenhuma linha para o período.';
     trV.appendChild(tdV);
     corpo.appendChild(trV);
-    renderRodape(totais || null);
+    renderRodape(totais || null, custoOp);
     alternarBotoesResultado(true);
     return;
   }
   vazio.classList.add('d-none');
   wrap.classList.remove('d-none');
-  linhas.forEach((l) => corpo.appendChild(renderLinha(l)));
-  renderRodape(totais || null);
+  linhas.forEach((l) => corpo.appendChild(renderLinha(l, custoOp)));
+  renderRodape(totais || null, custoOp);
   alternarBotoesResultado(true);
 }
 
@@ -201,10 +296,7 @@ async function exportarXlsx() {
         'X-CSRFToken': getCsrfToken(),
       },
       body: JSON.stringify({
-        filtros: {
-          data_inicial: inpIni.value,
-          data_final: inpFim.value,
-        },
+        filtros: filtrosPayload(),
       }),
     });
     const tipo = resp.headers.get('Content-Type') || '';
@@ -253,10 +345,7 @@ form?.addEventListener('submit', async (e) => {
         'X-CSRFToken': getCsrfToken(),
       },
       body: JSON.stringify({
-        filtros: {
-          data_inicial: inpIni.value,
-          data_final: inpFim.value,
-        },
+        filtros: filtrosPayload(),
       }),
     });
     const data = await resp.json();
@@ -265,20 +354,24 @@ form?.addEventListener('submit', async (e) => {
       wrap.classList.add('d-none');
       vazio.classList.add('d-none');
       atualizarResumoPeriodo(null);
-      renderRodape(null);
+      renderRodape(null, false);
       alternarBotoesResultado(false);
       return;
     }
     renderTabela(data.linhas, data.totais, {
       periodo_texto: data.periodo_texto,
       valor_total_consolidado: data.valor_total_consolidado,
+      custo_operacional: data.custo_operacional,
+      resumo_operacional: data.resumo_operacional,
     });
   } catch {
     definirMensagem('erro', 'Falha de rede ao buscar o relatório.', false);
     atualizarResumoPeriodo(null);
-    renderRodape(null);
+    renderRodape(null, false);
     alternarBotoesResultado(false);
   } finally {
     AppLoader.hide();
   }
 });
+
+atualizarCabecalhos(false);

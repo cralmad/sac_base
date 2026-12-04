@@ -1,4 +1,8 @@
-"""Relatório de Fechamento: agrega tentativas por data, aplica config/exceções e RF ENTRADA."""
+"""Relatório de Fechamento: agrega tentativas por data, aplica config/exceções e RF ENTRADA.
+
+Modo opcional ``custo_operacional`` acrescenta SAÍDAs (agregadas), rateio de custos fixos
+(FilialConfig, base 30 dias) e saldo no resumo — sem alterar o padrão Leroy Merlin.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +12,12 @@ from decimal import Decimal
 
 from django.db.models import Count
 
-from pages.financeiro.models import RegistroFinanceiro, RegistroFinanceiroTipo
+from pages.filial.models import FilialConfig
+from pages.financeiro.models import (
+    RegistroFinanceiro,
+    RegistroFinanceiroStatus,
+    RegistroFinanceiroTipo,
+)
 from pages.logistica_config.models import ConfiguracaoLogistica
 from pages.logistica_config.services.excecoes_resolucao import (
     carregar_contexto_excecoes_intervalo,
@@ -17,6 +26,7 @@ from pages.logistica_config.services.excecoes_resolucao import (
 from pages.pedidos.models import TentativaEntrega
 
 PERIODO_MAXIMO_DIAS = 365
+DIAS_BASE_CUSTO_FIXO = 30
 
 _DIAS_SEMANA_PT = (
     "segunda-feira",
@@ -104,7 +114,44 @@ def validar_periodo(data_ini: date, data_fim: date, max_dias: int | None = None)
     return None
 
 
-def montar_relatorio_fechamento(filial, data_ini: date, data_fim: date) -> tuple[dict | None, str | None]:
+def _carregar_rf_por_data(filial, data_ini: date, data_fim: date, tipo: str) -> dict[date, list[dict]]:
+    por_data: dict[date, list[dict]] = defaultdict(list)
+    for r in (
+        RegistroFinanceiro.objects.filter(
+            filial=filial,
+            tipo=tipo,
+            data_emissao__range=(data_ini, data_fim),
+        )
+        .exclude(status=RegistroFinanceiroStatus.CANCELADO)
+        .values("id", "data_emissao", "observacao", "valor")
+    ):
+        vd = r["valor"]
+        if not isinstance(vd, Decimal):
+            vd = Decimal(str(vd))
+        por_data[r["data_emissao"]].append(
+            {
+                "observacao": (r["observacao"] or ""),
+                "valor": str(vd),
+            }
+        )
+    return por_data
+
+
+def _agregar_saidas_dia(itens: list[dict]) -> tuple[int, Decimal]:
+    qtd = len(itens)
+    total = Decimal("0")
+    for item in itens:
+        total += Decimal(str(item.get("valor", "0")))
+    return qtd, total.quantize(Decimal("0.01"))
+
+
+def montar_relatorio_fechamento(
+    filial,
+    data_ini: date,
+    data_fim: date,
+    *,
+    custo_operacional: bool = False,
+) -> tuple[dict | None, str | None]:
     cfg = ConfiguracaoLogistica.objects.filter(filial=filial).first()
     if not cfg:
         return None, (
@@ -122,24 +169,22 @@ def montar_relatorio_fechamento(filial, data_ini: date, data_fim: date) -> tuple
         .annotate(qtd_pedidos=Count("pedido_id", distinct=True))
         .order_by("data_tentativa")
     )
+    qtd_por_data = {row["data_tentativa"]: int(row["qtd_pedidos"]) for row in agg_rows}
 
     exce_individual, periodos_excecao = carregar_contexto_excecoes_intervalo(cfg, data_ini, data_fim)
 
-    rf_por_data: dict[date, list[dict]] = defaultdict(list)
-    for r in RegistroFinanceiro.objects.filter(
-        filial=filial,
-        tipo=RegistroFinanceiroTipo.ENTRADA,
-        data_emissao__range=(data_ini, data_fim),
-    ).values("id", "data_emissao", "observacao", "valor"):
-        vd = r["valor"]
-        if not isinstance(vd, Decimal):
-            vd = Decimal(str(vd))
-        rf_por_data[r["data_emissao"]].append(
-            {
-                "observacao": (r["observacao"] or ""),
-                "valor": str(vd),
-            }
+    rf_entrada_por_data = _carregar_rf_por_data(
+        filial, data_ini, data_fim, RegistroFinanceiroTipo.ENTRADA
+    )
+    rf_saida_por_data: dict[date, list[dict]] = {}
+    if custo_operacional:
+        rf_saida_por_data = _carregar_rf_por_data(
+            filial, data_ini, data_fim, RegistroFinanceiroTipo.SAIDA
         )
+
+    datas = set(qtd_por_data.keys()) | set(rf_entrada_por_data.keys())
+    if custo_operacional:
+        datas |= set(rf_saida_por_data.keys())
 
     v_unit_l = cfg.valor_unitario_ligeiro
     v_unit_p = cfg.valor_unitario_pesado
@@ -152,20 +197,27 @@ def montar_relatorio_fechamento(filial, data_ini: date, data_fim: date) -> tuple
     tot_res = 0
     tot_expresso_v = Decimal("0")
     tot_exc = 0
+    tot_saidas_q = 0
+    tot_saidas_v = Decimal("0")
 
     linhas = []
-    for row in agg_rows:
-        d = row["data_tentativa"]
-        qtd = row["qtd_pedidos"]
-        qty_l, qty_p = resolver_reservados_para_data(d, cfg, exce_individual, periodos_excecao)
+    for d in sorted(datas):
+        qtd = qtd_por_data.get(d, 0)
+        tem_tentativa = d in qtd_por_data
 
-        valor_l = (Decimal(qty_l) * v_unit_l).quantize(Decimal("0.01"))
-        valor_p = (Decimal(qty_p) * v_unit_p).quantize(Decimal("0.01"))
+        if tem_tentativa:
+            qty_l, qty_p = resolver_reservados_para_data(d, cfg, exce_individual, periodos_excecao)
+            valor_l = (Decimal(qty_l) * v_unit_l).quantize(Decimal("0.01"))
+            valor_p = (Decimal(qty_p) * v_unit_p).quantize(Decimal("0.01"))
+            ped_reservados = int(cfg.pedidos_ligeiro) * int(qty_l) + int(cfg.pedidos_pesado) * int(qty_p)
+            ped_excedentes = max(0, int(qtd) - ped_reservados)
+        else:
+            # Dia só com RF: não inventar receita contratual ligeiro/pesado.
+            qty_l = qty_p = 0
+            valor_l = valor_p = Decimal("0")
+            ped_reservados = ped_excedentes = 0
 
-        ped_reservados = int(cfg.pedidos_ligeiro) * int(qty_l) + int(cfg.pedidos_pesado) * int(qty_p)
-        ped_excedentes = max(0, int(qtd) - ped_reservados)
-
-        expresso_raw = rf_por_data.get(d, [])
+        expresso_raw = rf_entrada_por_data.get(d, [])
         for ex_item in expresso_raw:
             tot_expresso_v += Decimal(str(ex_item.get("valor", "0")))
 
@@ -179,19 +231,27 @@ def montar_relatorio_fechamento(filial, data_ini: date, data_fim: date) -> tuple
 
         expresso_fmt = [_item_expresso_linha_payload(x) for x in expresso_raw]
 
-        linhas.append(
-            {
-                "data": formatar_data_coluna_fechamento(d),
-                "qtd_pedidos": formatar_inteiro_pt_br(int(qtd)),
-                "ligeiro_quantidade": formatar_inteiro_pt_br(int(qty_l)),
-                "ligeiro_valor": formatar_decimal_pt_br(valor_l),
-                "pesado_quantidade": formatar_inteiro_pt_br(int(qty_p)),
-                "pesado_valor": formatar_decimal_pt_br(valor_p),
-                "pedidos_reservados": formatar_inteiro_pt_br(ped_reservados),
-                "pedidos_excedentes": formatar_inteiro_pt_br(ped_excedentes),
-                "expresso": expresso_fmt,
-            }
-        )
+        linha = {
+            "data": formatar_data_coluna_fechamento(d),
+            "qtd_pedidos": formatar_inteiro_pt_br(int(qtd)),
+            "ligeiro_quantidade": formatar_inteiro_pt_br(int(qty_l)),
+            "ligeiro_valor": formatar_decimal_pt_br(valor_l),
+            "pesado_quantidade": formatar_inteiro_pt_br(int(qty_p)),
+            "pesado_valor": formatar_decimal_pt_br(valor_p),
+            "pedidos_reservados": formatar_inteiro_pt_br(ped_reservados),
+            "pedidos_excedentes": formatar_inteiro_pt_br(ped_excedentes),
+            "expresso": expresso_fmt,
+        }
+
+        if custo_operacional:
+            saidas_raw = rf_saida_por_data.get(d, [])
+            saidas_q, saidas_v = _agregar_saidas_dia(saidas_raw)
+            tot_saidas_q += saidas_q
+            tot_saidas_v += saidas_v
+            linha["saidas_quantidade"] = formatar_inteiro_pt_br(saidas_q)
+            linha["saidas_valor"] = formatar_decimal_pt_br(saidas_v)
+
+        linhas.append(linha)
 
     tot_exc_valor = (Decimal(tot_exc) * cfg.valor_excedente).quantize(Decimal("0.01"))
 
@@ -210,13 +270,53 @@ def montar_relatorio_fechamento(filial, data_ini: date, data_fim: date) -> tuple
         "expresso_valor": formatar_decimal_pt_br(tot_expresso_v),
     }
 
-    return {
+    payload = {
         "linhas": linhas,
         "totais": totais,
         "periodo_texto": periodo_texto,
         "valor_total_consolidado": formatar_decimal_pt_br(valor_total_consolidado),
         "periodo_maximo_dias": PERIODO_MAXIMO_DIAS,
-    }, None
+        "custo_operacional": bool(custo_operacional),
+    }
+
+    if custo_operacional:
+        totais["saidas_quantidade"] = formatar_inteiro_pt_br(tot_saidas_q)
+        totais["saidas_valor"] = formatar_decimal_pt_br(tot_saidas_v)
+
+        dias_periodo = (data_fim - data_ini).days + 1
+        custos_mensais = FilialConfig.objects.filter(filial=filial).values_list(
+            "custos_fixos_mensais", flat=True
+        ).first()
+        if custos_mensais is None:
+            custos_mensais = Decimal("0")
+        elif not isinstance(custos_mensais, Decimal):
+            custos_mensais = Decimal(str(custos_mensais))
+
+        custos_rateados = (
+            custos_mensais * Decimal(dias_periodo) / Decimal(DIAS_BASE_CUSTO_FIXO)
+        ).quantize(Decimal("0.01"))
+
+        if valor_total_consolidado > 0:
+            pct = (custos_rateados / valor_total_consolidado * Decimal("100")).quantize(Decimal("0.01"))
+            pct_fmt = formatar_decimal_pt_br(pct)
+        else:
+            pct_fmt = None
+
+        saldo = (valor_total_consolidado - tot_saidas_v - custos_rateados).quantize(Decimal("0.01"))
+
+        payload["resumo_operacional"] = {
+            "receita": formatar_decimal_pt_br(valor_total_consolidado),
+            "saidas_quantidade": formatar_inteiro_pt_br(tot_saidas_q),
+            "saidas_valor": formatar_decimal_pt_br(tot_saidas_v),
+            "custos_fixos_mensais": formatar_decimal_pt_br(custos_mensais),
+            "custos_fixos_rateados": formatar_decimal_pt_br(custos_rateados),
+            "custos_fixos_percentual": pct_fmt,
+            "saldo": formatar_decimal_pt_br(saldo),
+            "dias_periodo": dias_periodo,
+            "dias_base_custo_fixo": DIAS_BASE_CUSTO_FIXO,
+        }
+
+    return payload, None
 
 
 _RF_SEP = " | "
@@ -261,10 +361,23 @@ def gerar_xlsx_relatorio_fechamento(payload: dict) -> bytes:
     ws = wb.active
     ws.title = "Fechamento"
 
+    custo_op = bool(payload.get("custo_operacional"))
     periodo = payload.get("periodo_texto") or ""
     valor_total = payload.get("valor_total_consolidado") or ""
+    resumo_op = payload.get("resumo_operacional") or {}
+
     if periodo:
-        ws.append([f"Período: {periodo} — {valor_total}"])
+        if custo_op and resumo_op:
+            pct = resumo_op.get("custos_fixos_percentual")
+            pct_txt = f"{pct}%" if pct is not None else "—"
+            ws.append([
+                f"Período: {periodo} — Receita: {resumo_op.get('receita') or valor_total} "
+                f"— Saídas: {resumo_op.get('saidas_valor') or '0,00'} "
+                f"— Custos fixos: {resumo_op.get('custos_fixos_rateados') or '0,00'} ({pct_txt}) "
+                f"— Saldo: {resumo_op.get('saldo') or '0,00'}"
+            ])
+        else:
+            ws.append([f"Período: {periodo} — {valor_total}"])
         ws["A1"].font = Font(bold=True)
         ws.append([])
 
@@ -280,16 +393,20 @@ def gerar_xlsx_relatorio_fechamento(payload: dict) -> bytes:
         "Excedentes Valor",
         "Expresso (Obs. / Valor)",
     ]
+    if custo_op:
+        cabecalhos.extend(["Saídas Qtd", "Saídas Valor"])
     ws.append(cabecalhos)
     header_row = ws.max_row
     for cell in ws[header_row]:
         cell.font = Font(bold=True)
 
-    colunas_decimais = {4, 6, 9, 10}
+    colunas_decimais = {4, 6, 9}
+    if custo_op:
+        colunas_decimais.add(12)
 
     for linha in payload.get("linhas") or []:
         row_idx = ws.max_row + 1
-        ws.append([
+        valores = [
             linha.get("data") or "",
             _celula_int_xlsx(linha.get("qtd_pedidos")),
             _celula_int_xlsx(linha.get("ligeiro_quantidade")),
@@ -300,7 +417,13 @@ def gerar_xlsx_relatorio_fechamento(payload: dict) -> bytes:
             _celula_int_xlsx(linha.get("pedidos_excedentes")),
             None,
             _juntar_lista_expresso_export(linha.get("expresso")),
-        ])
+        ]
+        if custo_op:
+            valores.extend([
+                _celula_int_xlsx(linha.get("saidas_quantidade")),
+                _celula_decimal_xlsx(linha.get("saidas_valor")),
+            ])
+        ws.append(valores)
         for col in colunas_decimais:
             cell = ws.cell(row=row_idx, column=col)
             if isinstance(cell.value, (int, float)):
@@ -309,7 +432,7 @@ def gerar_xlsx_relatorio_fechamento(payload: dict) -> bytes:
     totais = payload.get("totais")
     if totais:
         row_idx = ws.max_row + 1
-        ws.append([
+        valores = [
             "Totais",
             _celula_int_xlsx(totais.get("qtd_pedidos")),
             _celula_int_xlsx(totais.get("ligeiro_quantidade")),
@@ -320,10 +443,16 @@ def gerar_xlsx_relatorio_fechamento(payload: dict) -> bytes:
             _celula_int_xlsx(totais.get("pedidos_excedentes")),
             _celula_decimal_xlsx(totais.get("pedidos_excedentes_valor")),
             _celula_decimal_xlsx(totais.get("expresso_valor")),
-        ])
+        ]
+        if custo_op:
+            valores.extend([
+                _celula_int_xlsx(totais.get("saidas_quantidade")),
+                _celula_decimal_xlsx(totais.get("saidas_valor")),
+            ])
+        ws.append(valores)
         for cell in ws[row_idx]:
             cell.font = Font(bold=True)
-        for col in colunas_decimais:
+        for col in colunas_decimais | {9}:
             cell = ws.cell(row=row_idx, column=col)
             if isinstance(cell.value, (int, float)):
                 cell.number_format = _FMT_DECIMAL_XLSX
