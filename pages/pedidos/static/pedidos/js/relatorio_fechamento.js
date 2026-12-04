@@ -32,6 +32,9 @@ const RF_SEP_OBS_VALOR = ' — ';
 const COLS_BASE = 7;
 const COLS_CUSTO = 9;
 
+/** Último `custo_operacional` efetivamente buscado (export deve espelhar a tabela). */
+let ultimoCustoOperacionalBuscado = false;
+
 function juntarQuantidadeValor(quantidade, valor) {
   const q = quantidade != null && quantidade !== '' ? String(quantidade) : '';
   const v = valor != null && valor !== '' ? String(valor) : '';
@@ -240,11 +243,14 @@ function alternarBotoesResultado(visivel) {
   btnExportarXlsx?.classList.toggle('d-none', !visivel);
 }
 
-function filtrosPayload() {
+function filtrosPayload({ paraExport = false } = {}) {
   return {
     data_inicial: inpIni.value,
     data_final: inpFim.value,
-    custo_operacional: Boolean(chkCustoOp?.checked),
+    // Export reutiliza o modo da última busca; o checkbox só vale na próxima Buscar.
+    custo_operacional: paraExport
+      ? ultimoCustoOperacionalBuscado
+      : Boolean(chkCustoOp?.checked),
   };
 }
 
@@ -296,7 +302,7 @@ async function exportarXlsx() {
         'X-CSRFToken': getCsrfToken(),
       },
       body: JSON.stringify({
-        filtros: filtrosPayload(),
+        filtros: filtrosPayload({ paraExport: true }),
       }),
     });
     const tipo = resp.headers.get('Content-Type') || '';
@@ -358,6 +364,7 @@ form?.addEventListener('submit', async (e) => {
       alternarBotoesResultado(false);
       return;
     }
+    ultimoCustoOperacionalBuscado = Boolean(data.custo_operacional);
     renderTabela(data.linhas, data.totais, {
       periodo_texto: data.periodo_texto,
       valor_total_consolidado: data.valor_total_consolidado,

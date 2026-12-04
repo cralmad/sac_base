@@ -10,7 +10,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 
-from django.db.models import Count
+from django.db.models import Count, Sum
 
 from pages.filial.models import FilialConfig
 from pages.financeiro.models import (
@@ -114,16 +114,22 @@ def validar_periodo(data_ini: date, data_fim: date, max_dias: int | None = None)
     return None
 
 
-def _carregar_rf_por_data(filial, data_ini: date, data_fim: date, tipo: str) -> dict[date, list[dict]]:
+def _qs_rf_periodo(filial, data_ini: date, data_fim: date, tipo: str):
+    """RF da filial no intervalo, excluindo cancelados (nunca entram no fechamento)."""
+    return RegistroFinanceiro.objects.filter(
+        filial=filial,
+        tipo=tipo,
+        data_emissao__range=(data_ini, data_fim),
+    ).exclude(status=RegistroFinanceiroStatus.CANCELADO)
+
+
+def _carregar_entradas_por_data(filial, data_ini: date, data_fim: date) -> dict[date, list[dict]]:
+    """ENTRADAs detalhadas (obs + valor) para a coluna Expresso."""
     por_data: dict[date, list[dict]] = defaultdict(list)
     for r in (
-        RegistroFinanceiro.objects.filter(
-            filial=filial,
-            tipo=tipo,
-            data_emissao__range=(data_ini, data_fim),
-        )
-        .exclude(status=RegistroFinanceiroStatus.CANCELADO)
-        .values("id", "data_emissao", "observacao", "valor")
+        _qs_rf_periodo(filial, data_ini, data_fim, RegistroFinanceiroTipo.ENTRADA)
+        .order_by("data_emissao", "id")
+        .values("data_emissao", "observacao", "valor")
     ):
         vd = r["valor"]
         if not isinstance(vd, Decimal):
@@ -137,12 +143,20 @@ def _carregar_rf_por_data(filial, data_ini: date, data_fim: date, tipo: str) -> 
     return por_data
 
 
-def _agregar_saidas_dia(itens: list[dict]) -> tuple[int, Decimal]:
-    qtd = len(itens)
-    total = Decimal("0")
-    for item in itens:
-        total += Decimal(str(item.get("valor", "0")))
-    return qtd, total.quantize(Decimal("0.01"))
+def _agregar_saidas_por_data(filial, data_ini: date, data_fim: date) -> dict[date, tuple[int, Decimal]]:
+    """SAÍDAs agregadas no DB (qtd + soma) — evita carregar obs de cada título."""
+    por_data: dict[date, tuple[int, Decimal]] = {}
+    for row in (
+        _qs_rf_periodo(filial, data_ini, data_fim, RegistroFinanceiroTipo.SAIDA)
+        .values("data_emissao")
+        .annotate(qtd=Count("id"), total=Sum("valor"))
+        .order_by("data_emissao")
+    ):
+        total = row["total"] or Decimal("0")
+        if not isinstance(total, Decimal):
+            total = Decimal(str(total))
+        por_data[row["data_emissao"]] = (int(row["qtd"] or 0), total.quantize(Decimal("0.01")))
+    return por_data
 
 
 def montar_relatorio_fechamento(
@@ -173,14 +187,10 @@ def montar_relatorio_fechamento(
 
     exce_individual, periodos_excecao = carregar_contexto_excecoes_intervalo(cfg, data_ini, data_fim)
 
-    rf_entrada_por_data = _carregar_rf_por_data(
-        filial, data_ini, data_fim, RegistroFinanceiroTipo.ENTRADA
-    )
-    rf_saida_por_data: dict[date, list[dict]] = {}
+    rf_entrada_por_data = _carregar_entradas_por_data(filial, data_ini, data_fim)
+    rf_saida_por_data: dict[date, tuple[int, Decimal]] = {}
     if custo_operacional:
-        rf_saida_por_data = _carregar_rf_por_data(
-            filial, data_ini, data_fim, RegistroFinanceiroTipo.SAIDA
-        )
+        rf_saida_por_data = _agregar_saidas_por_data(filial, data_ini, data_fim)
 
     datas = set(qtd_por_data.keys()) | set(rf_entrada_por_data.keys())
     if custo_operacional:
@@ -244,8 +254,7 @@ def montar_relatorio_fechamento(
         }
 
         if custo_operacional:
-            saidas_raw = rf_saida_por_data.get(d, [])
-            saidas_q, saidas_v = _agregar_saidas_dia(saidas_raw)
+            saidas_q, saidas_v = rf_saida_por_data.get(d, (0, Decimal("0")))
             tot_saidas_q += saidas_q
             tot_saidas_v += saidas_v
             linha["saidas_quantidade"] = formatar_inteiro_pt_br(saidas_q)
@@ -400,9 +409,10 @@ def gerar_xlsx_relatorio_fechamento(payload: dict) -> bytes:
     for cell in ws[header_row]:
         cell.font = Font(bold=True)
 
-    colunas_decimais = {4, 6, 9}
+    # 4 ligeiro valor, 6 pesado valor, 9 excedentes valor (rodapé), 10 expresso valor (rodapé)
+    colunas_decimais = {4, 6, 9, 10}
     if custo_op:
-        colunas_decimais.add(12)
+        colunas_decimais.add(12)  # saídas valor
 
     for linha in payload.get("linhas") or []:
         row_idx = ws.max_row + 1
@@ -452,7 +462,7 @@ def gerar_xlsx_relatorio_fechamento(payload: dict) -> bytes:
         ws.append(valores)
         for cell in ws[row_idx]:
             cell.font = Font(bold=True)
-        for col in colunas_decimais | {9}:
+        for col in colunas_decimais:
             cell = ws.cell(row=row_idx, column=col)
             if isinstance(cell.value, (int, float)):
                 cell.number_format = _FMT_DECIMAL_XLSX

@@ -418,6 +418,40 @@ class RelatorioFechamentoServiceTests(TestCase):
         # saldo = 34 - 170 - 400 = -536
         self.assertEqual(resumo["saldo"], "-536,00")
 
+    def test_xlsx_custo_operacional_inclui_colunas_saidas(self):
+        if importlib.util.find_spec("openpyxl") is None:
+            self.skipTest("openpyxl não instalado")
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+
+        FilialConfig.objects.update_or_create(
+            filial=self.filial,
+            defaults={"custos_fixos_mensais": Decimal("300.00")},
+        )
+        p = self._pedido(65001)
+        self._tentativa(p, self.d0)
+        self._rf(RegistroFinanceiroTipo.SAIDA, Decimal("15.50"), self.d0)
+
+        payload, err = montar_relatorio_fechamento(
+            self.filial, self.d0, self.d0, custo_operacional=True
+        )
+        self.assertIsNone(err)
+        data = gerar_xlsx_relatorio_fechamento(payload)
+        wb = load_workbook(BytesIO(data))
+        ws = wb.active
+        # linha 1 resumo, 2 vazia, 3 cabeçalho, 4 dados
+        headers = [c.value for c in ws[3]]
+        self.assertIn("Saídas Qtd", headers)
+        self.assertIn("Saídas Valor", headers)
+        data_row = 4
+        self.assertEqual(ws.cell(row=data_row, column=11).value, 1)
+        self.assertAlmostEqual(float(ws.cell(row=data_row, column=12).value), 15.5)
+        # rodapé: expresso valor (col 10) e saídas valor (col 12) numéricos
+        foot = ws.max_row
+        self.assertIsInstance(ws.cell(row=foot, column=10).value, (int, float))
+        self.assertAlmostEqual(float(ws.cell(row=foot, column=12).value), 15.5)
+
     def test_percentual_custo_fixo_exemplo_usuario(self):
         """6000 / 60000 = 10%; 6000 / 70000 ≈ 8,57% (2 casas)."""
         FilialConfig.objects.update_or_create(
