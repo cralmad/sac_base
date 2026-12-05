@@ -354,7 +354,22 @@ form?.addEventListener('submit', async (e) => {
         filtros: filtrosPayload(),
       }),
     });
-    const data = await resp.json();
+    let data;
+    try {
+      data = await resp.json();
+    } catch {
+      definirMensagem(
+        'erro',
+        `Erro ao buscar o relatório (HTTP ${resp.status}). Se acabou de publicar, rode as migrations no Heroku.`,
+        false,
+      );
+      wrap.classList.add('d-none');
+      vazio.classList.add('d-none');
+      atualizarResumoPeriodo(null);
+      renderRodape(null, false);
+      alternarBotoesResultado(false);
+      return;
+    }
     if (!data.success) {
       definirMensagem('erro', data.mensagem || 'Erro ao buscar.', false);
       wrap.classList.add('d-none');

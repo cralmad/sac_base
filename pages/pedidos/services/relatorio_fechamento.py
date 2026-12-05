@@ -10,7 +10,11 @@ from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 
+import logging
+
+from django.db import DatabaseError
 from django.db.models import Count, Sum
+from django.db.utils import OperationalError, ProgrammingError
 
 from pages.filial.models import FilialConfig
 from pages.financeiro.models import (
@@ -18,6 +22,8 @@ from pages.financeiro.models import (
     RegistroFinanceiroStatus,
     RegistroFinanceiroTipo,
 )
+
+logger = logging.getLogger(__name__)
 from pages.logistica_config.models import ConfiguracaoLogistica
 from pages.logistica_config.services.excecoes_resolucao import (
     carregar_contexto_excecoes_intervalo,
@@ -293,9 +299,21 @@ def montar_relatorio_fechamento(
         totais["saidas_valor"] = formatar_decimal_pt_br(tot_saidas_v)
 
         dias_periodo = (data_fim - data_ini).days + 1
-        custos_mensais = FilialConfig.objects.filter(filial=filial).values_list(
-            "custos_fixos_mensais", flat=True
-        ).first()
+        try:
+            custos_mensais = FilialConfig.objects.filter(filial=filial).values_list(
+                "custos_fixos_mensais", flat=True
+            ).first()
+        except (ProgrammingError, OperationalError, DatabaseError) as exc:
+            logger.error(
+                "Fechamento: falha ao ler custos_fixos_mensais (migration pendente?): %s",
+                exc,
+                exc_info=True,
+            )
+            return None, (
+                "Banco desatualizado: falta a migration de custos fixos mensais "
+                "(filial.0014_filialconfig_custos_fixos_mensais). "
+                "Execute `python manage.py migrate` no Heroku e tente de novo."
+            )
         if custos_mensais is None:
             custos_mensais = Decimal("0")
         elif not isinstance(custos_mensais, Decimal):
