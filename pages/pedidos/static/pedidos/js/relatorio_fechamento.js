@@ -30,7 +30,8 @@ const RF_SEP = ' | ';
 const RF_SEP_OBS_VALOR = ' — ';
 
 const COLS_BASE = 7;
-const COLS_CUSTO = 9;
+/** Base + Entradas + Saídas Qtd + Saídas Valor + Saldo Dia */
+const COLS_CUSTO = 11;
 
 /** Último `custo_operacional` efetivamente buscado (export deve espelhar a tabela). */
 let ultimoCustoOperacionalBuscado = false;
@@ -86,8 +87,10 @@ function atualizarCabecalhos(custoOp) {
   ];
   if (custoOp) {
     defs.push(
+      { text: 'Entradas', small: 'Total dia', className: 'rf-th-entradas' },
       { text: 'Saídas', small: 'Qtd.', className: 'rf-th-saidas' },
       { text: 'Saídas Valor', className: 'rf-th-saidas' },
+      { text: 'Saldo', small: 'Entradas − Saídas', className: 'rf-th-saldo' },
     );
   }
 
@@ -171,6 +174,10 @@ function renderLinha(linha, custoOp) {
   tr.appendChild(renderCelulaExpresso(linha.expresso));
 
   if (custoOp) {
+    const tdEnt = document.createElement('td');
+    tdEnt.textContent = String(linha.entradas_valor ?? '0,00');
+    tr.appendChild(tdEnt);
+
     const tdSq = document.createElement('td');
     tdSq.textContent = String(linha.saidas_quantidade ?? '0');
     tr.appendChild(tdSq);
@@ -178,6 +185,10 @@ function renderLinha(linha, custoOp) {
     const tdSv = document.createElement('td');
     tdSv.textContent = String(linha.saidas_valor ?? '0,00');
     tr.appendChild(tdSv);
+
+    const tdSaldo = document.createElement('td');
+    tdSaldo.textContent = String(linha.saldo_dia ?? '0,00');
+    tr.appendChild(tdSaldo);
   }
 
   return tr;
@@ -226,6 +237,10 @@ function renderRodape(totais, custoOp) {
   tr.appendChild(tdExp);
 
   if (custoOp) {
+    const tdEnt = document.createElement('td');
+    tdEnt.textContent = String(totais.entradas_valor ?? '0,00');
+    tr.appendChild(tdEnt);
+
     const tdSq = document.createElement('td');
     tdSq.textContent = String(totais.saidas_quantidade ?? '0');
     tr.appendChild(tdSq);
@@ -233,6 +248,10 @@ function renderRodape(totais, custoOp) {
     const tdSv = document.createElement('td');
     tdSv.textContent = String(totais.saidas_valor ?? '0,00');
     tr.appendChild(tdSv);
+
+    const tdSaldo = document.createElement('td');
+    tdSaldo.textContent = String(totais.saldo_dia ?? '0,00');
+    tr.appendChild(tdSaldo);
   }
 
   tfoot.appendChild(tr);

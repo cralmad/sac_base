@@ -397,15 +397,22 @@ class RelatorioFechamentoServiceTests(TestCase):
         self.assertEqual(len(payload["linhas"]), 2)
 
         linha0 = payload["linhas"][0]
+        # Entradas dia = ligeiro 4 + pesado 30 + exc 0 + expresso 0 = 34
+        self.assertEqual(linha0["entradas_valor"], "34,00")
         self.assertEqual(linha0["saidas_quantidade"], "2")
         self.assertEqual(linha0["saidas_valor"], "150,00")
+        self.assertEqual(linha0["saldo_dia"], "-116,00")  # 34 - 150
         linha1 = payload["linhas"][1]
         self.assertEqual(linha1["qtd_pedidos"], "0")
+        self.assertEqual(linha1["entradas_valor"], "0,00")
         self.assertEqual(linha1["saidas_quantidade"], "1")
         self.assertEqual(linha1["saidas_valor"], "20,00")
+        self.assertEqual(linha1["saldo_dia"], "-20,00")
 
+        self.assertEqual(payload["totais"]["entradas_valor"], "34,00")
         self.assertEqual(payload["totais"]["saidas_quantidade"], "3")
         self.assertEqual(payload["totais"]["saidas_valor"], "170,00")
+        self.assertEqual(payload["totais"]["saldo_dia"], "-136,00")  # 34 - 170 (sem custo fixo)
         # Receita: 1*4 + 3*10 = 34 (ligeiro+pesado do d0)
         self.assertEqual(payload["valor_total_consolidado"], "34,00")
 
@@ -415,7 +422,7 @@ class RelatorioFechamentoServiceTests(TestCase):
         self.assertEqual(resumo["custos_fixos_rateados"], "400,00")
         # 400 / 34 * 100 = 1176.4705... -> 1176,47
         self.assertEqual(resumo["custos_fixos_percentual"], "1.176,47")
-        # saldo = 34 - 170 - 400 = -536
+        # saldo resumo = 34 - 170 - 400 = -536 (inclui custo fixo)
         self.assertEqual(resumo["saldo"], "-536,00")
 
     def test_xlsx_custo_operacional_inclui_colunas_saidas(self):
@@ -442,15 +449,19 @@ class RelatorioFechamentoServiceTests(TestCase):
         ws = wb.active
         # linha 1 resumo, 2 vazia, 3 cabeçalho, 4 dados
         headers = [c.value for c in ws[3]]
+        self.assertIn("Entradas", headers)
         self.assertIn("Saídas Qtd", headers)
         self.assertIn("Saídas Valor", headers)
+        self.assertIn("Saldo Dia", headers)
         data_row = 4
-        self.assertEqual(ws.cell(row=data_row, column=11).value, 1)
-        self.assertAlmostEqual(float(ws.cell(row=data_row, column=12).value), 15.5)
-        # rodapé: expresso valor (col 10) e saídas valor (col 12) numéricos
+        # 11 entradas, 12 saídas qtd, 13 saídas valor, 14 saldo
+        self.assertAlmostEqual(float(ws.cell(row=data_row, column=11).value), 34.0)
+        self.assertEqual(ws.cell(row=data_row, column=12).value, 1)
+        self.assertAlmostEqual(float(ws.cell(row=data_row, column=13).value), 15.5)
+        self.assertAlmostEqual(float(ws.cell(row=data_row, column=14).value), 18.5)
         foot = ws.max_row
         self.assertIsInstance(ws.cell(row=foot, column=10).value, (int, float))
-        self.assertAlmostEqual(float(ws.cell(row=foot, column=12).value), 15.5)
+        self.assertAlmostEqual(float(ws.cell(row=foot, column=13).value), 15.5)
 
     def test_percentual_custo_fixo_exemplo_usuario(self):
         """6000 / 60000 = 10%; 6000 / 70000 ≈ 8,57% (2 casas)."""
