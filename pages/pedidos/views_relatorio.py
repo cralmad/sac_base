@@ -1,14 +1,19 @@
+import logging
+from datetime import datetime
+from decimal import Decimal
+from io import BytesIO
+from itertools import groupby
+
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.paginator import Paginator
+from django.db import DatabaseError
 from django.db.models import Count, F
 from django.http import JsonResponse, HttpResponse, FileResponse
 from django.shortcuts import render
 from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.http import require_http_methods, require_POST
-from datetime import datetime
-from itertools import groupby
-from decimal import Decimal
-from io import BytesIO
+
+logger = logging.getLogger(__name__)
 
 from sac_base.sisvar_builders import build_error_payload, build_success_payload, build_sisvar_payload
 
@@ -1051,9 +1056,28 @@ def relatorio_fechamento_view(request):
         return err_resp
 
     filial_ativa = request.filial_ativa
-    payload, err_msg = montar_relatorio_fechamento(
-        filial_ativa, dt_ini, dt_fim, custo_operacional=custo_op
-    )
+    try:
+        payload, err_msg = montar_relatorio_fechamento(
+            filial_ativa, dt_ini, dt_fim, custo_operacional=custo_op
+        )
+    except Exception as exc:
+        logger.error("relatorio_fechamento POST falhou: %s", exc, exc_info=True)
+        if isinstance(exc, DatabaseError):
+            return JsonResponse(
+                {
+                    "success": False,
+                    "mensagem": (
+                        "Erro de banco ao gerar o fechamento. "
+                        "Verifique se as migrations foram aplicadas "
+                        "(`python manage.py migrate`)."
+                    ),
+                },
+                status=500,
+            )
+        return JsonResponse(
+            {"success": False, "mensagem": "Erro interno ao gerar o relatório de fechamento."},
+            status=500,
+        )
     if err_msg:
         return JsonResponse({"success": False, "mensagem": err_msg}, status=400)
 
@@ -1070,9 +1094,28 @@ def relatorio_fechamento_exportar_xlsx_view(request):
         return err_resp
 
     filial_ativa = request.filial_ativa
-    payload, err_msg = montar_relatorio_fechamento(
-        filial_ativa, dt_ini, dt_fim, custo_operacional=custo_op
-    )
+    try:
+        payload, err_msg = montar_relatorio_fechamento(
+            filial_ativa, dt_ini, dt_fim, custo_operacional=custo_op
+        )
+    except Exception as exc:
+        logger.error("relatorio_fechamento exportar-xlsx falhou: %s", exc, exc_info=True)
+        if isinstance(exc, DatabaseError):
+            return JsonResponse(
+                {
+                    "success": False,
+                    "mensagem": (
+                        "Erro de banco ao exportar o fechamento. "
+                        "Verifique se as migrations foram aplicadas "
+                        "(`python manage.py migrate`)."
+                    ),
+                },
+                status=500,
+            )
+        return JsonResponse(
+            {"success": False, "mensagem": "Erro interno ao exportar o relatório de fechamento."},
+            status=500,
+        )
     if err_msg:
         return JsonResponse({"success": False, "mensagem": err_msg}, status=400)
 
