@@ -8,7 +8,17 @@
 .rf-filtros { background: #f8f9fa; border-radius: .5rem; padding: 1rem; }
 .rf-tabela-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 table.rf-tabela { width: 100%; border-collapse: collapse; font-size: .82rem; min-width: 960px; }
-table.rf-tabela.rf-com-custo { min-width: 1120px; }
+table.rf-tabela.rf-com-custo { min-width: 1280px; }
+.rf-th-entradas { background: #e8f5ee !important; color: #1a5c3a !important; }
+.rf-th-saldo { background: #eef0f7 !important; color: #2a2a5c !important; }
+@media print {
+  table.rf-tabela .rf-th-entradas,
+  table.rf-tabela .rf-th-saidas,
+  table.rf-tabela .rf-th-saldo {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
 table.rf-tabela th {
   background: #e9f0f7;
   color: #1a3a5c;
