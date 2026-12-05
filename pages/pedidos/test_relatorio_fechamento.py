@@ -452,7 +452,7 @@ class RelatorioFechamentoServiceTests(TestCase):
         self.assertIn("Entradas", headers)
         self.assertIn("Saídas Qtd", headers)
         self.assertIn("Saídas Valor", headers)
-        self.assertIn("Saldo Dia", headers)
+        self.assertIn("Saldo", headers)
         data_row = 4
         # 11 entradas, 12 saídas qtd, 13 saídas valor, 14 saldo
         self.assertAlmostEqual(float(ws.cell(row=data_row, column=11).value), 34.0)
@@ -461,7 +461,36 @@ class RelatorioFechamentoServiceTests(TestCase):
         self.assertAlmostEqual(float(ws.cell(row=data_row, column=14).value), 18.5)
         foot = ws.max_row
         self.assertIsInstance(ws.cell(row=foot, column=10).value, (int, float))
+        self.assertAlmostEqual(float(ws.cell(row=foot, column=11).value), 34.0)
         self.assertAlmostEqual(float(ws.cell(row=foot, column=13).value), 15.5)
+        self.assertAlmostEqual(float(ws.cell(row=foot, column=14).value), 18.5)
+
+    def test_entradas_inclui_excedente_e_expresso(self):
+        """Entradas do dia = ligeiro + pesado + excedentes + expresso."""
+        FilialConfig.objects.update_or_create(
+            filial=self.filial,
+            defaults={"custos_fixos_mensais": Decimal("0")},
+        )
+        # Reservados padrão: 5*1 + 2*3 = 11; 12 pedidos => 1 excedente * 1,50
+        self.cfg.valor_excedente = Decimal("1.50")
+        self.cfg.save()
+        for i in range(12):
+            p = self._pedido(66000 + i)
+            self._tentativa(p, self.d0)
+        self._rf(RegistroFinanceiroTipo.ENTRADA, Decimal("10.00"), self.d0, obs="expresso")
+        self._rf(RegistroFinanceiroTipo.SAIDA, Decimal("5.00"), self.d0)
+
+        payload, err = montar_relatorio_fechamento(
+            self.filial, self.d0, self.d0, custo_operacional=True
+        )
+        self.assertIsNone(err)
+        linha = payload["linhas"][0]
+        # ligeiro 4 + pesado 30 + exc 1,50 + expresso 10 = 45,50
+        self.assertEqual(linha["entradas_valor"], "45,50")
+        self.assertEqual(linha["saldo_dia"], "40,50")
+        self.assertEqual(payload["totais"]["entradas_valor"], payload["valor_total_consolidado"])
+        self.assertEqual(payload["totais"]["entradas_valor"], "45,50")
+        self.assertEqual(payload["totais"]["saldo_dia"], "40,50")
 
     def test_percentual_custo_fixo_exemplo_usuario(self):
         """6000 / 60000 = 10%; 6000 / 70000 ≈ 8,57% (2 casas)."""

@@ -215,8 +215,6 @@ def montar_relatorio_fechamento(
     tot_exc = 0
     tot_saidas_q = 0
     tot_saidas_v = Decimal("0")
-    tot_entradas_v = Decimal("0")
-    tot_saldo_dia_v = Decimal("0")
 
     linhas = []
     for d in sorted(datas):
@@ -271,8 +269,6 @@ def montar_relatorio_fechamento(
 
             tot_saidas_q += saidas_q
             tot_saidas_v += saidas_v
-            tot_entradas_v += entradas_v
-            tot_saldo_dia_v += saldo_dia
 
             # Ordem: Entradas (antes de Saídas) … Saldo no fim (sem custo fixo).
             linha["entradas_valor"] = formatar_decimal_pt_br(entradas_v)
@@ -309,10 +305,13 @@ def montar_relatorio_fechamento(
     }
 
     if custo_operacional:
-        totais["entradas_valor"] = formatar_decimal_pt_br(tot_entradas_v)
+        # Rodapé alinhado à receita consolidada (evita deriva de arredondamento
+        # entre soma diária de excedentes e o total global).
+        saldo_linhas = (valor_total_consolidado - tot_saidas_v).quantize(Decimal("0.01"))
+        totais["entradas_valor"] = formatar_decimal_pt_br(valor_total_consolidado)
         totais["saidas_quantidade"] = formatar_inteiro_pt_br(tot_saidas_q)
         totais["saidas_valor"] = formatar_decimal_pt_br(tot_saidas_v)
-        totais["saldo_dia"] = formatar_decimal_pt_br(tot_saldo_dia_v)
+        totais["saldo_dia"] = formatar_decimal_pt_br(saldo_linhas)
 
         dias_periodo = (data_fim - data_ini).days + 1
         try:
@@ -437,7 +436,7 @@ def gerar_xlsx_relatorio_fechamento(payload: dict) -> bytes:
         "Expresso (Obs. / Valor)",
     ]
     if custo_op:
-        cabecalhos.extend(["Entradas", "Saídas Qtd", "Saídas Valor", "Saldo Dia"])
+        cabecalhos.extend(["Entradas", "Saídas Qtd", "Saídas Valor", "Saldo"])
     ws.append(cabecalhos)
     header_row = ws.max_row
     for cell in ws[header_row]:
