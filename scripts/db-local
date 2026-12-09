@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Força DJANGO_USE_LOCAL_DB=1 e corre o comando (default: check_db_connection).
+# Exemplos:
+#   ./scripts/db-local
+#   ./scripts/db-local python manage.py shell
+#   ./scripts/db-local python manage.py migrate
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+exec python3 "$ROOT/scripts/db_target.py" local -- "$@"

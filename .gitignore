@@ -10,12 +10,14 @@ __pycache__/
 local_settings.py
 db.sqlite3
 db.sqlite3-journal
+.django_test.sqlite3
 media/
 
 # Ambientes virtuais
 venv/
 .venv/
 env/
+.env
 .env/
 
 # IDEs

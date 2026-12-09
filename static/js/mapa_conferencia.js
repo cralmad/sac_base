@@ -2,7 +2,11 @@ import { getCsrfToken, hasScreenPermission, confirmar } from '/static/js/sisVar.
 import { AppLoader } from '/static/js/loader.js';
 import {
   adicionarCamadaTilesOsm,
+  aplicarOrdemMovIdsNaLista,
+  avisoOtimizacaoRota,
   chamarRota,
+  chamarRotaOtimizada,
+  coletarParadasParaOtimizacao,
   desenharPolyline,
   initReordenacaoLista,
   montarWaypoints,
@@ -17,6 +21,7 @@ const URL_SALVAR_COORD = root?.dataset?.urlSalvarCoord ?? '';
 const URL_BUSCAR_LOCAL = root?.dataset?.urlBuscarLocal ?? '';
 const URL_REGEOCODIFICAR = root?.dataset?.urlRegeocodificar ?? '';
 const URL_ROTA         = root?.dataset?.urlRota ?? '';
+const URL_ROTA_OTIMIZAR = root?.dataset?.urlRotaOtimizar ?? '';
 const URL_SALVAR       = root?.dataset?.urlSalvar ?? '';
 const DATA_INICIAL     = root?.dataset?.dataInicial ?? '';
 const MOV_ID_INICIAL   = new URLSearchParams(window.location.search).get('mov_id') ?? '';
@@ -27,6 +32,7 @@ const podeEditarCarro = hasScreenPermission('mapa', 'editar_carro');
 const podeMoverMarcador = podeEditar || podeEditarCarro;
 
 const btnMostrarRotas = document.getElementById('btn-mostrar-rotas');
+const btnOtimizarRota = document.getElementById('btn-otimizar-rota');
 const btnLimparRotas  = document.getElementById('btn-limpar-rotas');
 const legendaWrapper  = document.getElementById('mapa-legenda');
 const legendaItens    = document.getElementById('mapa-legenda-itens');
@@ -587,8 +593,9 @@ function selecionarCarro(carro, itemEl = null) {
     el?.classList.add('mapa-legenda-item--ativo');
   }
 
-  // Botão rota habilita só com carro selecionado
+  // Botões de rota habilitam só com carro selecionado
   if (btnMostrarRotas) btnMostrarRotas.disabled = carroSelecionado == null;
+  if (btnOtimizarRota) btnOtimizarRota.disabled = carroSelecionado == null;
 
   // Opacidade dos pins
   if (geojsonData) {
@@ -620,28 +627,34 @@ function _featuresCarroSelecionado() {
   return geojsonData.features.filter(f => f.properties?.carro === carroSelecionado);
 }
 
+function _setBotoesRotaDisabled(disabled) {
+  if (btnMostrarRotas) btnMostrarRotas.disabled = disabled || carroSelecionado == null;
+  if (btnOtimizarRota) btnOtimizarRota.disabled = disabled || carroSelecionado == null;
+}
+
 async function gerarRotaCarroSelecionado() {
   if (!geojsonData || carroSelecionado == null) return;
+  const feats = _featuresCarroSelecionado();
+  const ordem = ordemParadasPorCarro.get(_carroKey(carroSelecionado)) || null;
+  const pontos = montarWaypoints(feats, { deposito: depositoCoord, ordemMovIds: ordem, somenteSegueEntrega: true });
+  const pontosApi = pontos.map(p => ({ lat: p.lat, lng: p.lng }));
+
+  if (pontosApi.length < 2) {
+    renderizarPainelResumo(resumoRotasWrapper, {
+      carro: carroSelecionado,
+      distancia_metros: null,
+      duracao_segundos: null,
+      paradas: Math.max(0, pontosApi.length - (depositoCoord ? 1 : 0)),
+      fallback: false,
+      deposito: !!depositoCoord,
+      aviso: 'Sem paradas elegíveis para calcular rota.',
+    });
+    return;
+  }
+
+  _setBotoesRotaDisabled(true);
   AppLoader.show();
   try {
-    const feats = _featuresCarroSelecionado();
-    const ordem = ordemParadasPorCarro.get(_carroKey(carroSelecionado)) || null;
-    const pontos = montarWaypoints(feats, { deposito: depositoCoord, ordemMovIds: ordem, somenteSegueEntrega: true });
-    const pontosApi = pontos.map(p => ({ lat: p.lat, lng: p.lng }));
-
-    if (pontosApi.length < 2) {
-      renderizarPainelResumo(resumoRotasWrapper, {
-        carro: carroSelecionado,
-        distancia_metros: null,
-        duracao_segundos: null,
-        paradas: Math.max(0, pontosApi.length - (depositoCoord ? 1 : 0)),
-        fallback: false,
-        deposito: !!depositoCoord,
-        aviso: 'Sem paradas elegíveis para calcular rota.',
-      });
-      return;
-    }
-
     const { ok, data } = await chamarRota(URL_ROTA, pontosApi, getCsrfToken(), carroSelecionado);
     if (!ok || !data?.success) {
       renderizarPainelResumo(resumoRotasWrapper, {
@@ -670,6 +683,75 @@ async function gerarRotaCarroSelecionado() {
     avisoOrdemPendente = false;
   } finally {
     AppLoader.hide();
+    _setBotoesRotaDisabled(false);
+  }
+}
+
+async function otimizarRotaCarroSelecionado() {
+  if (!geojsonData || carroSelecionado == null || !URL_ROTA_OTIMIZAR) return;
+  const feats = _featuresCarroSelecionado();
+  const paradas = coletarParadasParaOtimizacao(feats);
+
+  if (paradas.length === 0 || (paradas.length < 2 && !depositoCoord)) {
+    renderizarPainelResumo(resumoRotasWrapper, {
+      carro: carroSelecionado,
+      distancia_metros: null,
+      duracao_segundos: null,
+      paradas: paradas.length,
+      fallback: false,
+      deposito: !!depositoCoord,
+      aviso: 'Sem paradas elegíveis para otimizar rota.',
+    });
+    return;
+  }
+
+  _setBotoesRotaDisabled(true);
+  AppLoader.show();
+  try {
+    const { ok, data } = await chamarRotaOtimizada(URL_ROTA_OTIMIZAR, {
+      paradas,
+      deposito: depositoCoord,
+      carro: carroSelecionado,
+      csrfToken: getCsrfToken(),
+    });
+    if (!ok || !data?.success) {
+      renderizarPainelResumo(resumoRotasWrapper, {
+        carro: carroSelecionado,
+        distancia_metros: null,
+        duracao_segundos: null,
+        paradas: paradas.length,
+        fallback: false,
+        deposito: !!depositoCoord,
+        aviso: data?.mensagem || 'Falha ao otimizar rota.',
+      });
+      return;
+    }
+
+    const ordem = Array.isArray(data.ordem_mov_ids) ? data.ordem_mov_ids : [];
+    if (ordem.length > 0) {
+      aplicarOrdemMovIdsNaLista(listaTbody, ordem);
+      ordemParadasPorCarro.set(_carroKey(carroSelecionado), ordem);
+      reordenacaoHandle?.refresh?.();
+    }
+
+    desenharPolyline(rotasLayer, data.geometry, { color: feats[0]?.properties?.cor || '#198754', weight: 4, opacity: 0.85 });
+    btnLimparRotas.classList.remove('d-none');
+    renderizarPainelResumo(resumoRotasWrapper, {
+      carro: carroSelecionado,
+      distancia_metros: data.distancia_metros,
+      duracao_segundos: data.duracao_segundos,
+      paradas: ordem.length || paradas.length,
+      fallback: !!data.fallback,
+      deposito: !!depositoCoord,
+      aviso: avisoOtimizacaoRota({
+        aproximada: !!data.otimizacao_aproximada,
+        fallbackGeometria: !!data.fallback,
+      }),
+    });
+    avisoOrdemPendente = false;
+  } finally {
+    AppLoader.hide();
+    _setBotoesRotaDisabled(false);
   }
 }
 
@@ -684,6 +766,7 @@ async function carregarPontos(data) {
   avisoTexto.textContent = 'Carregando pontos e geocodificando endereços, aguarde…';
   rotasLayer.clearLayers();
   btnMostrarRotas.disabled = true;
+  if (btnOtimizarRota) btnOtimizarRota.disabled = true;
   btnLimparRotas.classList.add('d-none');
   mapaInfo.classList.add('d-none');
   if (resumoRotasWrapper) resumoRotasWrapper.classList.add('d-none');
@@ -742,7 +825,9 @@ async function carregarPontos(data) {
       avisoGeocoding.classList.add('d-none');
     }
 
-    btnMostrarRotas.disabled = geojsonData.features.length === 0;
+    // Rotas só após selecionar um carro na legenda
+    btnMostrarRotas.disabled = true;
+    if (btnOtimizarRota) btnOtimizarRota.disabled = true;
   } catch {
     avisoTexto.textContent = 'Erro de comunicação ao carregar pontos.';
   } finally {
@@ -945,6 +1030,7 @@ document.getElementById('form-filtro-mapa').addEventListener('submit', e => {
 });
 
 btnMostrarRotas?.addEventListener('click', gerarRotaCarroSelecionado);
+btnOtimizarRota?.addEventListener('click', otimizarRotaCarroSelecionado);
 
 btnLimparRotas?.addEventListener('click', () => {
   rotasLayer.clearLayers();

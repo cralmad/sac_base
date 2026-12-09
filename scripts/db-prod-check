@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Liga a BANCO_DE_DADOS2 (DJANGO_USE_LOCAL_DB=0) para verificação.
+# Bloqueia migrate/flush/loaddata/… salvo --allow-write.
+# Exemplos:
+#   ./scripts/db-prod-check
+#   ./scripts/db-prod-check python manage.py showmigrations
+#   ./scripts/db-prod-check python manage.py dbshell
+#   ./scripts/db-prod-check --allow-write python manage.py migrate   # perigoso
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+exec python3 "$ROOT/scripts/db_target.py" prod-check "$@"

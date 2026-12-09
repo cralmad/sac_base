@@ -23,6 +23,7 @@ from pages.pedidos.services.mapa_service import (
     geocodificar,
     montar_payload_mapa,
 )
+from pages.pedidos.services.otimizacao_rota import calcular_rota_otimizada
 from sac_base.permissions_utils import build_action_permissions
 from sac_base.sisvar_builders import build_sisvar_payload
 
@@ -37,15 +38,28 @@ PERMISSOES_MAPA = {
 NOMINATIM_HEADERS = {"User-Agent": "sac-base-mapa/1.0"}
 
 
-def _resposta_rota_json(resultado, carro=""):
-    return JsonResponse({
+def _resposta_rota_json(resultado, carro="", *, incluir_ordem=False):
+    payload = {
         "success": True,
         "geometry": resultado["geometry"],
         "distancia_metros": resultado["distancia_metros"],
         "duracao_segundos": resultado["duracao_segundos"],
         "fallback": resultado["fallback"],
         "carro": carro,
-    })
+    }
+    if incluir_ordem:
+        payload["ordem_mov_ids"] = resultado.get("ordem_mov_ids") or []
+        payload["otimizacao_aproximada"] = bool(resultado.get("otimizacao_aproximada"))
+    return JsonResponse(payload)
+
+
+def _otimizar_rota_de_body(body):
+    """Extrai paradas/depósito do JSON e devolve (resultado, carro). Levanta ValueError/KeyError."""
+    paradas = body["paradas"]
+    deposito = body.get("deposito")
+    carro = body.get("carro", "")
+    resultado = calcular_rota_otimizada(paradas, deposito_raw=deposito)
+    return resultado, carro
 
 
 @login_required
@@ -235,6 +249,26 @@ def mapa_rota_view(request):
         return JsonResponse({"success": False, "mensagem": str(exc)}, status=400)
 
     return _resposta_rota_json(resultado, carro)
+
+
+@login_required
+@permission_required(PERMISSOES_MAPA["acessar"], raise_exception=True)
+@csrf_protect
+@require_POST
+def mapa_rota_otimizar_view(request):
+    """Reordena paradas por menor distância e traça rota (OSRM Trip ou fallback)."""
+    try:
+        body = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"success": False, "mensagem": "Dados inválidos."}, status=400)
+    try:
+        resultado, carro = _otimizar_rota_de_body(body)
+    except (KeyError, TypeError):
+        return JsonResponse({"success": False, "mensagem": "Dados inválidos."}, status=400)
+    except ValueError as exc:
+        return JsonResponse({"success": False, "mensagem": str(exc)}, status=400)
+
+    return _resposta_rota_json(resultado, carro, incluir_ordem=True)
 
 
 # ─── Mapa Público (link por carro, sem login) ────────────────────────────────
@@ -454,6 +488,29 @@ def mapa_publico_rota_view(request, token):
         return JsonResponse({"success": False, "mensagem": str(exc)}, status=400)
 
     return _resposta_rota_json(resultado, carro)
+
+
+@csrf_exempt
+@require_POST
+def mapa_publico_rota_otimizar_view(request, token):
+    """Otimiza ordem por menor distância e traça rota (mapa público, sem login)."""
+    try:
+        _validar_token_carro(token)
+    except Exception:
+        return JsonResponse({"success": False, "mensagem": "Link inválido ou expirado."}, status=403)
+
+    try:
+        body = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"success": False, "mensagem": "Dados inválidos."}, status=400)
+    try:
+        resultado, carro = _otimizar_rota_de_body(body)
+    except (KeyError, TypeError):
+        return JsonResponse({"success": False, "mensagem": "Dados inválidos."}, status=400)
+    except ValueError as exc:
+        return JsonResponse({"success": False, "mensagem": str(exc)}, status=400)
+
+    return _resposta_rota_json(resultado, carro, incluir_ordem=True)
 
 
 @csrf_exempt

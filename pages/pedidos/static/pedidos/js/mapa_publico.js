@@ -3,7 +3,11 @@
 
 import {
     adicionarCamadaTilesOsm,
+    aplicarOrdemMovIdsNaLista,
+    avisoOtimizacaoRota,
     chamarRota,
+    chamarRotaOtimizada,
+    coletarParadasParaOtimizacao,
     desenharPolyline,
     initReordenacaoLista,
     montarWaypoints,
@@ -20,6 +24,7 @@ if (!root) {
 
 const URL_PONTOS  = root.dataset.urlPontos;
 const URL_ROTA    = root.dataset.urlRota;
+const URL_ROTA_OTIMIZAR = root.dataset.urlRotaOtimizar;
 const URL_PERIODO = root.dataset.urlPeriodo;
 
 const avisoEl      = document.getElementById('mapa-aviso');
@@ -27,6 +32,7 @@ const avisoTextoEl = document.getElementById('mapa-aviso-texto');
 const vazioEl      = document.getElementById('mapa-status-vazio');
 const mapaEl       = document.getElementById('mapa-leaflet');
 const btnGerarRota = document.getElementById('btn-mostrar-rotas');
+const btnOtimizarRota = document.getElementById('btn-otimizar-rota');
 const btnLimparRota = document.getElementById('btn-limpar-rotas');
 const resumoRotasWrapper = document.getElementById('mapa-rotas-resumo-wrapper');
 
@@ -306,6 +312,11 @@ function inicializarReordenacaoLista() {
     }
 }
 
+function _setBotoesRotaDisabled(disabled) {
+    if (btnGerarRota) btnGerarRota.disabled = disabled;
+    if (btnOtimizarRota) btnOtimizarRota.disabled = disabled;
+}
+
 async function gerarRota() {
     if (!geojsonData) return;
     const feats = geojsonData.features || [];
@@ -325,7 +336,7 @@ async function gerarRota() {
         return;
     }
 
-    btnGerarRota.disabled = true;
+    _setBotoesRotaDisabled(true);
     try {
         const { ok, data } = await chamarRota(URL_ROTA, pontosApi, null, root.dataset.carro || '');
         if (!ok || !data?.success) {
@@ -353,7 +364,72 @@ async function gerarRota() {
         });
         avisoOrdemPendente = false;
     } finally {
-        btnGerarRota.disabled = false;
+        _setBotoesRotaDisabled(false);
+    }
+}
+
+async function otimizarRota() {
+    if (!geojsonData || !URL_ROTA_OTIMIZAR) return;
+    const feats = geojsonData.features || [];
+    const paradas = coletarParadasParaOtimizacao(feats);
+
+    if (paradas.length === 0 || (paradas.length < 2 && !depositoCoord)) {
+        renderizarPainelResumo(resumoRotasWrapper, {
+            carro: root.dataset.carro,
+            distancia_metros: null,
+            duracao_segundos: null,
+            paradas: paradas.length,
+            fallback: false,
+            deposito: !!depositoCoord,
+            aviso: 'Sem paradas elegíveis para otimizar rota.',
+        });
+        return;
+    }
+
+    _setBotoesRotaDisabled(true);
+    try {
+        const { ok, data } = await chamarRotaOtimizada(URL_ROTA_OTIMIZAR, {
+            paradas,
+            deposito: depositoCoord,
+            carro: root.dataset.carro || '',
+        });
+        if (!ok || !data?.success) {
+            renderizarPainelResumo(resumoRotasWrapper, {
+                carro: root.dataset.carro,
+                distancia_metros: null,
+                duracao_segundos: null,
+                paradas: paradas.length,
+                fallback: false,
+                deposito: !!depositoCoord,
+                aviso: data?.mensagem || 'Falha ao otimizar rota.',
+            });
+            return;
+        }
+
+        const ordem = Array.isArray(data.ordem_mov_ids) ? data.ordem_mov_ids : [];
+        if (ordem.length > 0) {
+            aplicarOrdemMovIdsNaLista(listaTbody, ordem);
+            ordemParadas.splice(0, ordemParadas.length, ...ordem);
+            reordenacaoHandle?.refresh?.();
+        }
+
+        desenharPolyline(rotasLayer, data.geometry, { color: '#198754', weight: 4, opacity: 0.85 });
+        btnLimparRota.classList.remove('d-none');
+        renderizarPainelResumo(resumoRotasWrapper, {
+            carro: root.dataset.carro,
+            distancia_metros: data.distancia_metros,
+            duracao_segundos: data.duracao_segundos,
+            paradas: ordem.length || paradas.length,
+            fallback: !!data.fallback,
+            deposito: !!depositoCoord,
+            aviso: avisoOtimizacaoRota({
+                aproximada: !!data.otimizacao_aproximada,
+                fallbackGeometria: !!data.fallback,
+            }),
+        });
+        avisoOrdemPendente = false;
+    } finally {
+        _setBotoesRotaDisabled(false);
     }
 }
 
@@ -478,7 +554,7 @@ async function carregarPontos() {
     vazioEl.classList.add('d-none');
     listaWrapper.classList.add('d-none');
     actionBar.classList.add('d-none');
-    btnGerarRota.disabled = true;
+    _setBotoesRotaDisabled(true);
     btnLimparRota.classList.add('d-none');
     resumoRotasWrapper.classList.add('d-none');
     rotasLayer?.clearLayers();
@@ -527,13 +603,14 @@ async function carregarPontos() {
         renderizarLista(result.linhas || []);
         _inicializarOrdemParadas();
 
-        btnGerarRota.disabled = (geojsonData.features || []).length === 0;
+        _setBotoesRotaDisabled((geojsonData.features || []).length === 0);
     } catch {
         mostrarAviso('Erro de comunicação ao carregar os dados.', 'danger');
     }
 }
 
 btnGerarRota?.addEventListener('click', gerarRota);
+btnOtimizarRota?.addEventListener('click', otimizarRota);
 btnLimparRota?.addEventListener('click', () => {
     rotasLayer?.clearLayers();
     btnLimparRota.classList.add('d-none');

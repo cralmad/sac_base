@@ -103,6 +103,97 @@ export async function chamarRota(url, pontos, csrfToken = null, carro = '') {
   return { ok: resp.ok, status: resp.status, data };
 }
 
+/**
+ * Extrai paradas elegíveis (segue entrega + coords + mov_id) para otimização.
+ * Não inclui depósito; não segrega período.
+ */
+export function coletarParadasParaOtimizacao(features) {
+  const pontos = montarWaypoints(features, {
+    deposito: null,
+    ordemMovIds: null,
+    somenteSegueEntrega: true,
+  });
+  return pontos
+    .filter(p => p.__tipo === 'parada' && p.mov_id != null)
+    .map(p => ({ lat: p.lat, lng: p.lng, mov_id: p.mov_id }));
+}
+
+/**
+ * Otimiza ordem por menor distância e calcula rota.
+ * paradas: [{ lat, lng, mov_id }], deposito: { lat, lng }|null
+ */
+export async function chamarRotaOtimizada(url, { paradas, deposito = null, carro = '', csrfToken = null } = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (csrfToken) headers['X-CSRFToken'] = csrfToken;
+  const body = { paradas, carro };
+  if (deposito && deposito.lat != null && deposito.lng != null) {
+    body.deposito = { lat: Number(deposito.lat), lng: Number(deposito.lng) };
+  }
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  });
+  const data = await resp.json().catch(() => ({}));
+  return { ok: resp.ok, status: resp.status, data };
+}
+
+export function avisoOtimizacaoRota({ aproximada = false, fallbackGeometria = false } = {}) {
+  const partes = ['Ordem otimizada pela menor distância (simulação)'];
+  if (aproximada) partes.push('ordem aproximada (sem OSRM Trip)');
+  if (fallbackGeometria) partes.push('traçado estimado em linha reta');
+  return `${partes.join(' — ')}.`;
+}
+
+/**
+ * Reordena, in-place, apenas as linhas cujos mov_id estão em ordemMovIds.
+ * Outras linhas (outros carros, “não segue”, etc.) mantêm as suas posições relativas.
+ */
+export function aplicarOrdemMovIdsNaLista(tbody, ordemMovIds, { selectorLinha = 'tr' } = {}) {
+  if (!tbody || !Array.isArray(ordemMovIds) || ordemMovIds.length === 0) return;
+  const linhas = Array.from(tbody.querySelectorAll(selectorLinha));
+  if (linhas.length === 0) return;
+
+  const idSet = new Set();
+  for (const rawId of ordemMovIds) {
+    const id = _parseMovId(rawId);
+    if (id != null) idSet.add(id);
+  }
+  if (idSet.size === 0) return;
+
+  const byId = new Map();
+  const slotIdx = [];
+  linhas.forEach((tr, idx) => {
+    const id = _parseMovId(tr.dataset.movId);
+    if (id != null && idSet.has(id) && !byId.has(id)) {
+      byId.set(id, tr);
+      slotIdx.push(idx);
+    }
+  });
+
+  const ordenadas = [];
+  const usados = new Set();
+  for (const rawId of ordemMovIds) {
+    const id = _parseMovId(rawId);
+    const tr = id != null ? byId.get(id) : null;
+    if (tr && !usados.has(id)) {
+      ordenadas.push(tr);
+      usados.add(id);
+    }
+  }
+  for (const [id, tr] of byId) {
+    if (!usados.has(id)) {
+      ordenadas.push(tr);
+      usados.add(id);
+    }
+  }
+
+  const slots = new Set(slotIdx);
+  let oi = 0;
+  const resultado = linhas.map((tr, idx) => (slots.has(idx) ? ordenadas[oi++] : tr));
+  for (const tr of resultado) tbody.appendChild(tr);
+}
+
 export function desenharPolyline(rotasLayer, geometry, { color = '#198754', weight = 4, opacity = 0.85, dashArray = null } = {}) {
   if (!rotasLayer || !geometry) return null;
   rotasLayer.clearLayers();

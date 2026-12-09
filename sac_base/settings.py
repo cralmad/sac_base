@@ -20,6 +20,25 @@ from datetime import timedelta
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
+def _load_dotenv():
+    """Carrega .env na raiz; nao sobrescreve chaves ja definidas no OS."""
+    env_path = BASE_DIR / '.env'
+    if not env_path.is_file():
+        return
+    for raw_line in env_path.read_text(encoding='utf-8').splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, _, value = line.partition('=')
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
+_load_dotenv()
+
+
 def env_bool(name, default=False):
     value = os.environ.get(name)
     if value is None:
@@ -36,7 +55,6 @@ def env_list(name, default=None):
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
-URL_BD = os.environ.get('BANCO_DE_DADOS') or os.environ.get('DATABASE_URL')
 SETTINGS_MODULE = os.environ.get('DJANGO_SETTINGS_MODULE', '')
 USANDO_SETTINGS_TESTE_LOCAL = SETTINGS_MODULE == 'sac_base.settings_test'
 
@@ -205,13 +223,28 @@ AUTH_USER_MODEL = "usuario.Usuarios" # Necessário para o app de usuário/autent
 
 # Database
 # https://docs.djangoproject.com/en/6.0/ref/settings/#databases
-if URL_BD:
+#
+# Prioridade: BANCO_DE_DADOS ou DATABASE_URL, exceto se DJANGO_USE_LOCAL_DB=1.
+# Dev: .env com DJANGO_USE_LOCAL_DB=1 + DJANGO_DB_* .
+# Cuidado: no Windows, BANCO_DE_DADOS pode apontar ao ERP; a produção deste
+# projeto para verificação é BANCO_DE_DADOS2 (ver scripts/db_target.py).
+# Testes: sac_base.settings_test (SQLite).
+ENV_BANCO_DE_DADOS = 'BANCO_DE_DADOS'
+ENV_DATABASE_URL = 'DATABASE_URL'
+ENV_DB_SSL_REQUIRE = 'DJANGO_DB_SSL_REQUIRE'
+
+if env_bool('DJANGO_USE_LOCAL_DB', default=False):
+    os.environ.pop(ENV_BANCO_DE_DADOS, None)
+    os.environ.pop(ENV_DATABASE_URL, None)
+
+_db_url = os.environ.get(ENV_BANCO_DE_DADOS) or os.environ.get(ENV_DATABASE_URL)
+if _db_url:
     DATABASES = {
         'default': dj_database_url.config(
-            default=URL_BD,
-            conn_max_age=60,
-            ssl_require=env_bool('DJANGO_DB_SSL_REQUIRE', default=not DEBUG),
-        )
+            default=_db_url,
+            conn_max_age=int(os.environ.get('DJANGO_DB_CONN_MAX_AGE', '60')),
+            ssl_require=env_bool(ENV_DB_SSL_REQUIRE, default=not DEBUG),
+        ),
     }
 elif USANDO_SETTINGS_TESTE_LOCAL:
     DATABASES = {
@@ -221,7 +254,23 @@ elif USANDO_SETTINGS_TESTE_LOCAL:
         }
     }
 else:
-    raise RuntimeError('Variável de ambiente BANCO_DE_DADOS não definida')
+    _local_db = {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': os.environ.get('DJANGO_DB_NAME', 'sac-base'),
+        'USER': os.environ.get('DJANGO_DB_USER', 'postgres'),
+        'HOST': os.environ.get('DJANGO_DB_HOST', 'localhost'),
+        'PORT': os.environ.get('DJANGO_DB_PORT', '5432'),
+        'CONN_MAX_AGE': int(os.environ.get('DJANGO_DB_CONN_MAX_AGE', '60')),
+        'CONN_HEALTH_CHECKS': True,
+    }
+    _local_password = os.environ.get('DJANGO_DB_PASSWORD')
+    if _local_password:
+        _local_db['PASSWORD'] = _local_password
+    DATABASES = {'default': _local_db}
+
+if env_bool('DJANGO_DB_PGBOUNCER', default=False):
+    DATABASES['default']['CONN_MAX_AGE'] = 0
+DATABASES['default']['CONN_HEALTH_CHECKS'] = True
 
 
 # Password validation

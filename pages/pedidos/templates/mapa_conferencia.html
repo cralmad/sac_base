@@ -15,6 +15,7 @@
      data-url-buscar-local="{% url 'mapa_conferencia_buscar_local' %}"
      data-url-regeocodificar="{% url 'mapa_conferencia_regeocodificar' %}"
      data-url-rota="{% url 'mapa_conferencia_rota' %}"
+     data-url-rota-otimizar="{% url 'mapa_conferencia_rota_otimizar' %}"
      data-url-salvar="{% url 'relatorio_conferencia_salvar' %}"
      data-data-inicial="{{ data_tentativa }}">
 
@@ -36,6 +37,11 @@
     <div class="col-6 col-md-2 d-flex align-items-end">
       <button type="button" id="btn-mostrar-rotas" class="btn btn-outline-success w-100" disabled>
         <i class="bi bi-signpost-split"></i> Gerar rota
+      </button>
+    </div>
+    <div class="col-6 col-md-2 d-flex align-items-end">
+      <button type="button" id="btn-otimizar-rota" class="btn btn-outline-primary w-100" disabled title="Reordena as paradas pela menor distância e gera a rota">
+        <i class="bi bi-shuffle"></i> Otimizar rota
       </button>
     </div>
     <div class="col-6 col-md-2 d-flex align-items-end">

@@ -129,6 +129,7 @@
      data-carro="{{ carro }}"
      data-url-pontos="{% url 'mapa_publico_pontos' token=token %}"
      data-url-rota="{% url 'mapa_publico_rota' token=token %}"
+     data-url-rota-otimizar="{% url 'mapa_publico_rota_otimizar' token=token %}"
      data-url-periodo="{% url 'mapa_publico_periodo' token=token %}">
 
     {# ── Alerta de carregamento / erros ── #}
@@ -149,6 +150,9 @@
     <div class="d-flex align-items-center gap-2 mb-2 flex-wrap">
         <button type="button" id="btn-mostrar-rotas" class="btn btn-outline-success" disabled>
             <i class="bi bi-signpost-split"></i> Gerar rota
+        </button>
+        <button type="button" id="btn-otimizar-rota" class="btn btn-outline-primary" disabled title="Reordena as paradas pela menor distância e gera a rota">
+            <i class="bi bi-shuffle"></i> Otimizar rota
         </button>
         <button type="button" id="btn-limpar-rotas" class="btn btn-outline-secondary d-none">
             <i class="bi bi-x-lg"></i> Limpar rota
