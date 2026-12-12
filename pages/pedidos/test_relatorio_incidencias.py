@@ -199,6 +199,70 @@ class RelatorioIncidenciasTests(TestCase):
         linha = out["grupos_origem"][0]["linhas"][0]
         self.assertEqual(linha["motoristas_entrega"], "")
 
+    def test_filtro_motorista_entrega(self):
+        p_a = self._pedido(self.filial, 601)
+        p_b = self._pedido(self.filial, 602)
+        TentativaEntrega.objects.create(
+            pedido=p_a, data_tentativa=self.d0, motorista=self.mot_a
+        )
+        TentativaEntrega.objects.create(
+            pedido=p_a, data_tentativa=self.d2, motorista=self.mot_a
+        )
+        TentativaEntrega.objects.create(
+            pedido=p_b, data_tentativa=self.d0, motorista=self.mot_b
+        )
+        Incidencia.objects.create(
+            pedido=p_a,
+            data=self.d0,
+            origem="Filial",
+            tipo="Artigo Danificado",
+            motorista=self.mot_b,
+        )
+        Incidencia.objects.create(
+            pedido=p_b,
+            data=self.d0,
+            origem="Cliente",
+            tipo="Outros",
+            motorista=self.mot_a,
+        )
+
+        out = montar_relatorio_incidencias(
+            self.filial, self.d0, self.d1, motorista_entrega_id=self.mot_a.id
+        )
+        self.assertEqual(out["total"], 1)
+        self.assertEqual(out["grupos_origem"][0]["linhas"][0]["pedido"], "P-601")
+
+        payload, err = validar_e_montar_relatorio_incidencias(
+            self.filial,
+            {
+                "data_inicial": "2026-05-01",
+                "data_final": "2026-05-10",
+                "motorista_entrega_id": self.mot_a.id,
+            },
+        )
+        self.assertIsNone(err)
+        self.assertEqual(payload["total"], 1)
+
+        _, err_inv_mot = validar_e_montar_relatorio_incidencias(
+            self.filial,
+            {
+                "data_inicial": "2026-05-01",
+                "data_final": "2026-05-10",
+                "motorista_entrega_id": "abc",
+            },
+        )
+        self.assertIsNotNone(err_inv_mot)
+
+        out_ambos = montar_relatorio_incidencias(
+            self.filial,
+            self.d0,
+            self.d1,
+            motorista_id=self.mot_b.id,
+            motorista_entrega_id=self.mot_a.id,
+        )
+        self.assertEqual(out_ambos["total"], 1)
+        self.assertEqual(out_ambos["grupos_origem"][0]["linhas"][0]["pedido"], "P-601")
+
     def test_validar_http_payload(self):
         payload, err = validar_e_montar_relatorio_incidencias(
             self.filial,

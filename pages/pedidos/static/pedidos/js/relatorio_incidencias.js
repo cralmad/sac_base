@@ -10,6 +10,7 @@ const form = document.getElementById('ri-form');
 const inpDataIni = document.getElementById('ri-data-ini');
 const inpDataFim = document.getElementById('ri-data-fim');
 const selOrigem = document.getElementById('ri-origem');
+const selMotoristaEntrega = document.getElementById('ri-motorista-entrega');
 const selMotorista = document.getElementById('ri-motorista');
 const chkAgruparMot = document.getElementById('ri-agrupar-motorista');
 const wrapGrupos = document.getElementById('ri-wrap-grupos');
@@ -451,7 +452,10 @@ async function buscar() {
       origem: selOrigem.value,
       agrupar_motorista: chkAgruparMot?.checked === true,
     };
-    if (selMotorista.value) {
+    if (selMotoristaEntrega && selMotoristaEntrega.value) {
+      filtros.motorista_entrega_id = selMotoristaEntrega.value;
+    }
+    if (selMotorista && selMotorista.value) {
       filtros.motorista_id = selMotorista.value;
     }
 

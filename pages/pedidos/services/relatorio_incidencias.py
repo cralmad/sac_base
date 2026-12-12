@@ -1,4 +1,4 @@
-"""Relatório de incidências (logística): filtros por data, origem e motorista; agrupamento por origem."""
+"""Relatório de incidências (logística): filtros por data, origem e motoristas; agrupamento por origem."""
 
 from __future__ import annotations
 
@@ -6,14 +6,32 @@ from datetime import date, datetime
 from decimal import Decimal
 from itertools import groupby
 
-from django.db.models import Prefetch
+from django.db.models import Exists, OuterRef, Prefetch
 from django.utils import timezone
 
 from pages.motorista.models import Motorista
 from pages.pedidos.models import INCIDENCIA_ORIG_CHOICE, Incidencia, TentativaEntrega
 from pages.pedidos.services.relatorio_fechamento import formatar_decimal_pt_br, validar_periodo
+from sac_base.coercion import parse_date, parse_int
 
 _ORDEM_ORIGEM = [v for v, _ in INCIDENCIA_ORIG_CHOICE]
+
+
+def _resolver_motorista_filial(raw, filial_ativa, *, msg_erro: str) -> tuple[int | None, str | None]:
+    """Parse + valida motorista da filial ativa. Valor vazio → sem filtro; inválido → erro."""
+    if raw in (None, ""):
+        return None, None
+    mid = parse_int(raw, context="form")
+    if mid is None:
+        return None, msg_erro
+    existe = Motorista.objects.filter(
+        id=mid,
+        filial=filial_ativa,
+        is_deleted=False,
+    ).exists()
+    if not existe:
+        return None, msg_erro
+    return mid, None
 
 
 def _formatar_data_pt(d: date | None) -> str:
@@ -146,6 +164,7 @@ def montar_relatorio_incidencias(
     *,
     origem: str | None = None,
     motorista_id: int | None = None,
+    motorista_entrega_id: int | None = None,
     agrupar_motorista: bool = False,
 ) -> dict:
     qs = (
@@ -168,6 +187,16 @@ def montar_relatorio_incidencias(
         qs = qs.filter(origem=origem)
     if motorista_id is not None:
         qs = qs.filter(motorista_id=motorista_id)
+    if motorista_entrega_id is not None:
+        # Exists evita JOIN + distinct() (duplicatas e atrito com order_by/prefetch).
+        qs = qs.filter(
+            Exists(
+                TentativaEntrega.objects.filter(
+                    pedido_id=OuterRef("pedido_id"),
+                    motorista_id=motorista_entrega_id,
+                )
+            )
+        )
 
     linhas = [_serializar_linha(inc) for inc in qs]
     soma_geral = _somar_valores_linhas(linhas)
@@ -185,8 +214,6 @@ def montar_relatorio_incidencias(
 
 
 def validar_e_montar_relatorio_incidencias(filial_ativa, filtros: dict) -> tuple[dict | None, str | None]:
-    from sac_base.coercion import parse_date, parse_int
-
     if not filial_ativa:
         return None, "Filial ativa não encontrada na sessão."
 
@@ -211,16 +238,21 @@ def validar_e_montar_relatorio_incidencias(filial_ativa, filtros: dict) -> tuple
     if origem and origem not in origens_validas:
         return None, "Origem inválida."
 
-    raw_mot = filtros.get("motorista_id")
-    motorista_id = parse_int(raw_mot, context="form") if raw_mot not in (None, "") else None
-    if motorista_id is not None:
-        existe = Motorista.objects.filter(
-            id=motorista_id,
-            filial=filial_ativa,
-            is_deleted=False,
-        ).exists()
-        if not existe:
-            return None, "Motorista inválido para a filial ativa."
+    motorista_id, err_mot = _resolver_motorista_filial(
+        filtros.get("motorista_id"),
+        filial_ativa,
+        msg_erro="Motorista (quebra) inválido para a filial ativa.",
+    )
+    if err_mot:
+        return None, err_mot
+
+    motorista_entrega_id, err_mot_ent = _resolver_motorista_filial(
+        filtros.get("motorista_entrega_id"),
+        filial_ativa,
+        msg_erro="Motorista de entrega inválido para a filial ativa.",
+    )
+    if err_mot_ent:
+        return None, err_mot_ent
 
     agr = filtros.get("agrupar_motorista")
     agrupar_motorista = agr in (True, "true", "True", "1", 1)
@@ -231,6 +263,7 @@ def validar_e_montar_relatorio_incidencias(filial_ativa, filtros: dict) -> tuple
         dt_fim,
         origem=origem or None,
         motorista_id=motorista_id,
+        motorista_entrega_id=motorista_entrega_id,
         agrupar_motorista=agrupar_motorista,
     )
     return payload, None
