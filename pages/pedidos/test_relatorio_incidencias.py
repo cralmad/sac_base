@@ -9,7 +9,7 @@ from django.utils import timezone
 from pages.core.models import Pais
 from pages.filial.models import Filial
 from pages.motorista.models import Motorista
-from pages.pedidos.models import Incidencia, Pedido
+from pages.pedidos.models import Incidencia, Pedido, TentativaEntrega
 from pages.pedidos.services.relatorio_incidencias import (
     montar_relatorio_incidencias,
     validar_e_montar_relatorio_incidencias,
@@ -156,6 +156,48 @@ class RelatorioIncidenciasTests(TestCase):
             self.filial, self.d0, self.d1, motorista_id=self.mot_a.id
         )
         self.assertEqual(out_mot["total"], 1)
+
+    def test_motoristas_entrega_por_tentativa(self):
+        p = self._pedido(self.filial, 501)
+        TentativaEntrega.objects.create(
+            pedido=p,
+            data_tentativa=self.d0,
+            estado="Aceite",
+            motorista=self.mot_a,
+        )
+        TentativaEntrega.objects.create(
+            pedido=p,
+            data_tentativa=self.d2,
+            estado="Aceite",
+            motorista=self.mot_b,
+        )
+        Incidencia.objects.create(
+            pedido=p,
+            data=self.d0,
+            origem="Filial",
+            tipo="Artigo Danificado",
+            motorista=self.mot_a,
+        )
+
+        out = montar_relatorio_incidencias(self.filial, self.d0, self.d1)
+        linha = out["grupos_origem"][0]["linhas"][0]
+        self.assertEqual(linha["motorista"], "MOTOR A")
+        self.assertEqual(
+            linha["motoristas_entrega"],
+            "01/05/2026 MOTOR A | 03/05/2026 MOTOR B",
+        )
+
+    def test_motoristas_entrega_sem_tentativa(self):
+        p = self._pedido(self.filial, 502)
+        Incidencia.objects.create(
+            pedido=p,
+            data=self.d0,
+            origem="Cliente",
+            tipo="Outros",
+        )
+        out = montar_relatorio_incidencias(self.filial, self.d0, self.d1)
+        linha = out["grupos_origem"][0]["linhas"][0]
+        self.assertEqual(linha["motoristas_entrega"], "")
 
     def test_validar_http_payload(self):
         payload, err = validar_e_montar_relatorio_incidencias(

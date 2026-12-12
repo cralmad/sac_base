@@ -264,8 +264,9 @@ function criarCabecalhoTabela(ocultarMotorista) {
     { txt: 'Tipo', cls: 'ri-col-tipo' },
     { txt: 'Artigo', cls: 'ri-col-artigo' },
     { txt: 'Valor', cls: 'ri-col-valor' },
+    { txt: 'Motorista entrega', cls: 'ri-col-mot-entrega' },
   ];
-  if (!ocultarMotorista) cols.push({ txt: 'Motorista', cls: 'ri-col-motorista' });
+  if (!ocultarMotorista) cols.push({ txt: 'Motorista (quebra)', cls: 'ri-col-motorista' });
   cols.push(
     { txt: 'Obs.', cls: 'ri-col-obs' },
     { txt: 'Registado em', cls: 'ri-col-registado' },
@@ -289,6 +290,7 @@ function anexarLinha(tbody, reg, ocultarMotorista) {
     { val: reg.tipo, cls: 'ri-col-tipo' },
     { val: reg.artigo || '—', cls: 'ri-col-artigo' },
     { val: reg.valor_fmt || reg.valor || '—', cls: 'ri-col-valor' },
+    { val: reg.motoristas_entrega || '—', cls: 'ri-col-mot-entrega' },
   ];
   if (!ocultarMotorista) {
     campos.push({ val: reg.motorista || '—', cls: 'ri-col-motorista' });

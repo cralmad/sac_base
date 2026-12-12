@@ -6,10 +6,11 @@ from datetime import date, datetime
 from decimal import Decimal
 from itertools import groupby
 
+from django.db.models import Prefetch
 from django.utils import timezone
 
 from pages.motorista.models import Motorista
-from pages.pedidos.models import INCIDENCIA_ORIG_CHOICE, Incidencia
+from pages.pedidos.models import INCIDENCIA_ORIG_CHOICE, Incidencia, TentativaEntrega
 from pages.pedidos.services.relatorio_fechamento import formatar_decimal_pt_br, validar_periodo
 
 _ORDEM_ORIGEM = [v for v, _ in INCIDENCIA_ORIG_CHOICE]
@@ -39,6 +40,16 @@ def _formatar_soma_valores(soma: Decimal) -> str:
     return formatar_decimal_pt_br(soma)
 
 
+def _formatar_motoristas_entrega(pedido) -> str:
+    """Data + motorista de cada tentativa do pedido, separados por ` | `."""
+    partes = []
+    for t in pedido.tentativas.all():
+        data_fmt = _formatar_data_pt(t.data_tentativa)
+        nome = (t.motorista.nome if t.motorista_id else "").strip() or "—"
+        partes.append(f"{data_fmt} {nome}".strip())
+    return " | ".join(partes)
+
+
 def _serializar_linha(inc: Incidencia) -> dict:
     ped = inc.pedido
     fotos_publicas = [
@@ -61,6 +72,7 @@ def _serializar_linha(inc: Incidencia) -> dict:
         "valor_num": str(valor_dec),
         "motorista_id": inc.motorista_id,
         "motorista": inc.motorista.nome if inc.motorista_id else "",
+        "motoristas_entrega": _formatar_motoristas_entrega(ped),
         "obs": inc.obs or "",
         "created_at_fmt": _formatar_dt_pt(inc.created_at),
         "fotos": fotos_publicas,
@@ -142,6 +154,14 @@ def montar_relatorio_incidencias(
             data__range=(data_ini, data_fim),
         )
         .select_related("pedido", "motorista")
+        .prefetch_related(
+            Prefetch(
+                "pedido__tentativas",
+                queryset=TentativaEntrega.objects.select_related("motorista").order_by(
+                    "data_tentativa", "id"
+                ),
+            )
+        )
         .order_by("data", "pedido__pedido", "id")
     )
     if origem:

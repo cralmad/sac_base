@@ -12,7 +12,7 @@ table.ri-tabela {
   border-collapse: collapse;
   table-layout: fixed;
   font-size: 9pt;
-  min-width: 960px;
+  min-width: 1100px;
 }
 table.ri-tabela th {
   background: #e9f0f7;
@@ -27,14 +27,15 @@ table.ri-tabela td {
   vertical-align: top;
   word-break: break-word;
 }
-.ri-col-pedido { width: 8%; }
-.ri-col-data { width: 7%; }
-.ri-col-tipo { width: 11%; }
-.ri-col-artigo { width: 18%; }
-.ri-col-valor { width: 7%; white-space: nowrap; }
-.ri-col-motorista { width: 10%; }
-.ri-col-obs { width: 24%; }
-.ri-col-registado { width: 10%; }
+.ri-col-pedido { width: 7%; }
+.ri-col-data { width: 6%; }
+.ri-col-tipo { width: 10%; }
+.ri-col-artigo { width: 14%; }
+.ri-col-valor { width: 6%; white-space: nowrap; }
+.ri-col-mot-entrega { width: 16%; }
+.ri-col-motorista { width: 9%; }
+.ri-col-obs { width: 18%; }
+.ri-col-registado { width: 9%; }
 .ri-col-fotos { width: 5%; }
 .ri-obs {
   color: #555;
@@ -148,7 +149,7 @@ table.ri-tabela td {
         </select>
       </div>
       <div class="col-6 col-sm-6 col-md-2">
-        <label class="form-label mb-0" for="ri-motorista">Motorista</label>
+        <label class="form-label mb-0" for="ri-motorista">Motorista (quebra)</label>
         <select id="ri-motorista" class="form-select">
           <option value="">Todos</option>
           {% for m in sisVar.meta.options.motoristas %}
@@ -159,7 +160,7 @@ table.ri-tabela td {
       <div class="col-12 col-md-2">
         <div class="form-check mt-3 mt-md-4">
           <input class="form-check-input" type="checkbox" id="ri-agrupar-motorista" name="agrupar_motorista">
-          <label class="form-check-label" for="ri-agrupar-motorista">Agrupar por motorista</label>
+          <label class="form-check-label" for="ri-agrupar-motorista">Agrupar por motorista (quebra)</label>
         </div>
       </div>
       <div class="col-12 col-sm-6 col-md-2 d-flex gap-2">
