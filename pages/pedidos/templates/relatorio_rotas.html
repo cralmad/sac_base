@@ -266,6 +266,32 @@ table.rr-tabela tr.rr-nao-segue td { background: #e0e0e0 !important; }
           <i class="bi bi-upload"></i> Importar artigos
         </button>
       </div>
+      <div class="col-12">
+        <div class="d-flex flex-wrap gap-3 pt-1">
+          <div class="form-check mb-0">
+            <input class="form-check-input" type="checkbox" id="rr-apenas-entregas-volume-conf">
+            <label class="form-check-label" for="rr-apenas-entregas-volume-conf">
+              Só entregas com volume confirmado &gt; 0
+              <span class="text-primary" role="button" tabindex="0"
+                data-bs-toggle="tooltip" data-bs-placement="top"
+                data-bs-title="Oculta entregas com volume confirmado 0 (ex.: 0/3). Recolhas continuam visíveis.">
+                <i class="bi bi-question-circle"></i>
+              </span>
+            </label>
+          </div>
+          <div class="form-check mb-0">
+            <input class="form-check-input" type="checkbox" id="rr-ocultar-recolhas">
+            <label class="form-check-label" for="rr-ocultar-recolhas">
+              Ocultar recolhas
+              <span class="text-primary" role="button" tabindex="0"
+                data-bs-toggle="tooltip" data-bs-placement="top"
+                data-bs-title="Remove todas as recolhas do relatório, independentemente do volume.">
+                <i class="bi bi-question-circle"></i>
+              </span>
+            </label>
+          </div>
+        </div>
+      </div>
     </form>
     <div id="rr-importacao-status" class="small text-muted mt-2"></div>
   </div>

@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from io import BytesIO
 from itertools import groupby
+from typing import NamedTuple
 
 from pages.pedidos.models import Devolucao, Incidencia, TentativaEntrega, tentativa_segue_para_entrega
 from pages.pedidos.services.zona_entrega_pedido import (
@@ -14,8 +15,26 @@ from pages.pedidos.services.zona_entrega_pedido import (
 from sac_base.smart_filter import apply_smart_number_filter
 
 
-def _parse_filtros_rotas(filtros: dict) -> tuple[date | None, str, list[int], str, str | None]:
-    """Extrai e valida filtros. Retorna (dt, carro, motorista_ids, agrupamento, erro)."""
+class _FiltrosRotas(NamedTuple):
+    dt: date | None
+    carro_filtro: str
+    motorista_ids: list[int]
+    agrupamento: str
+    apenas_entregas_volume_conf: bool
+    ocultar_recolhas: bool
+    erro: str | None
+
+
+def _parse_bool_filtro(valor) -> bool:
+    if isinstance(valor, bool):
+        return valor
+    if isinstance(valor, (int, float)):
+        return valor != 0
+    return str(valor or "").strip().lower() in {"1", "true", "sim", "s", "yes", "y"}
+
+
+def _parse_filtros_rotas(filtros: dict) -> _FiltrosRotas:
+    """Extrai e valida filtros do relatório de rotas."""
     filtros = filtros or {}
     data_tentativa = str(filtros.get("data_tentativa") or "").strip()
     carro_filtro = str(filtros.get("carro") or "").strip()
@@ -26,16 +45,59 @@ def _parse_filtros_rotas(filtros: dict) -> tuple[date | None, str, list[int], st
     agrupamento = str(filtros.get("agrupamento") or "carro").strip().lower()
     if agrupamento not in ("carro", "motorista"):
         agrupamento = "carro"
+    apenas_entregas_volume_conf = _parse_bool_filtro(
+        filtros.get("apenas_entregas_volume_conf")
+    )
+    ocultar_recolhas = _parse_bool_filtro(filtros.get("ocultar_recolhas"))
 
     if not data_tentativa:
-        return None, carro_filtro, motorista_ids, agrupamento, "A data é obrigatória."
+        return _FiltrosRotas(
+            None,
+            carro_filtro,
+            motorista_ids,
+            agrupamento,
+            apenas_entregas_volume_conf,
+            ocultar_recolhas,
+            "A data é obrigatória.",
+        )
 
     try:
         dt = datetime.strptime(data_tentativa, "%Y-%m-%d").date()
     except ValueError:
-        return None, carro_filtro, motorista_ids, agrupamento, "Data inválida."
+        return _FiltrosRotas(
+            None,
+            carro_filtro,
+            motorista_ids,
+            agrupamento,
+            apenas_entregas_volume_conf,
+            ocultar_recolhas,
+            "Data inválida.",
+        )
 
-    return dt, carro_filtro, motorista_ids, agrupamento, None
+    return _FiltrosRotas(
+        dt,
+        carro_filtro,
+        motorista_ids,
+        agrupamento,
+        apenas_entregas_volume_conf,
+        ocultar_recolhas,
+        None,
+    )
+
+
+def _pedido_passa_filtros_exibicao(
+    pedido,
+    *,
+    apenas_entregas_volume_conf: bool,
+    ocultar_recolhas: bool,
+) -> bool:
+    """Aplica filtros opcionais de exibição (volume confirmado / recolhas)."""
+    eh_recolha = (pedido.tipo or "").upper() == "RECOLHA"
+    if ocultar_recolhas and eh_recolha:
+        return False
+    if apenas_entregas_volume_conf and not eh_recolha and (pedido.volume_conf or 0) <= 0:
+        return False
+    return True
 
 
 def montar_relatorio_rotas(filial_ativa, filtros: dict) -> tuple[dict | None, str | None]:
@@ -43,21 +105,22 @@ def montar_relatorio_rotas(filial_ativa, filtros: dict) -> tuple[dict | None, st
     if not filial_ativa:
         return None, "Filial ativa não encontrada na sessão."
 
-    dt, carro_filtro, motorista_ids, agrupamento, err = _parse_filtros_rotas(filtros)
-    if err:
-        return None, err
+    f = _parse_filtros_rotas(filtros)
+    if f.erro:
+        return None, f.erro
 
+    dt = f.dt
     qs = (
         TentativaEntrega.objects
         .select_related("pedido", "motorista")
         .filter(data_tentativa=dt, pedido__filial=filial_ativa)
     )
-    if carro_filtro:
-        qs = apply_smart_number_filter(qs, "carro", carro_filtro)
-    if motorista_ids:
-        qs = qs.filter(motorista_id__in=motorista_ids)
+    if f.carro_filtro:
+        qs = apply_smart_number_filter(qs, "carro", f.carro_filtro)
+    if f.motorista_ids:
+        qs = qs.filter(motorista_id__in=f.motorista_ids)
 
-    if agrupamento == "motorista":
+    if f.agrupamento == "motorista":
         qs = qs.order_by("motorista__nome", "pedido__codpost_dest", "pedido__pedido")
         key_fn = lambda m: (m.motorista_id, m.motorista.nome if m.motorista_id else "")
     else:
@@ -114,13 +177,22 @@ def montar_relatorio_rotas(filial_ativa, filtros: dict) -> tuple[dict | None, st
             p = mov.pedido
             if data_str is None:
                 data_str = mov.data_tentativa.strftime("%d/%m/%Y")
-            if agrupamento == "motorista":
+            if f.agrupamento == "motorista":
                 motorista_nome = mov.motorista.nome if mov.motorista_id else ""
                 carro_val = None
             else:
                 carro_val = mov.carro
-            tipo_abrev = "R" if (p.tipo or "").upper() == "RECOLHA" else "E"
-            fones = " / ".join(f for f in [p.fone_dest or "", p.fone_dest2 or ""] if f)
+            if not _pedido_passa_filtros_exibicao(
+                p,
+                apenas_entregas_volume_conf=f.apenas_entregas_volume_conf,
+                ocultar_recolhas=f.ocultar_recolhas,
+            ):
+                continue
+            eh_recolha = (p.tipo or "").upper() == "RECOLHA"
+            tipo_abrev = "R" if eh_recolha else "E"
+            fones = " / ".join(
+                fone for fone in [p.fone_dest or "", p.fone_dest2 or ""] if fone
+            )
             peso_str = ""
             if p.peso is not None:
                 try:
@@ -151,6 +223,11 @@ def montar_relatorio_rotas(filial_ativa, filtros: dict) -> tuple[dict | None, st
                 "tem_devolucao": p.id in pedidos_com_devolucao,
                 "tem_incidencia_peso_pendente": p.id in pedidos_com_incidencia_peso_pendente,
             })
+        # Grupos sem linhas após filtros continuam no payload (UI/Excel exibem vazio).
+        if f.agrupamento == "motorista" and not motorista_nome and isinstance(grupo_key, tuple):
+            motorista_nome = grupo_key[1] or ""
+        if f.agrupamento != "motorista" and carro_val is None:
+            carro_val = grupo_key
         grupos.append({
             "carro": str(carro_val) if carro_val is not None else "—",
             "motorista_nome": motorista_nome,
@@ -162,7 +239,7 @@ def montar_relatorio_rotas(filial_ativa, filtros: dict) -> tuple[dict | None, st
     return {
         "grupos": grupos,
         "data_fmt": dt.strftime("%d/%m/%Y"),
-        "agrupamento": agrupamento,
+        "agrupamento": f.agrupamento,
         "data_iso": dt.isoformat(),
     }, None
 
@@ -221,8 +298,14 @@ def gerar_xlsx_relatorio_rotas(payload: dict) -> bytes:
             carro = grupo.get("carro")
             grupo_label = f"Carro {carro}" if carro not in (None, "", "—") else "Sem carro"
         data_grupo = grupo.get("data_tentativa") or data_fmt
+        linhas = grupo.get("linhas") or []
 
-        for linha in grupo.get("linhas") or []:
+        if not linhas:
+            # Mantém o grupo visível no Excel quando os filtros esvaziam as linhas.
+            ws.append([grupo_label, data_grupo, "(sem pedidos)"])
+            continue
+
+        for linha in linhas:
             ref = linha.get("pedido") or ""
             if linha.get("tem_devolucao"):
                 ref = f"{ref} (Dev)"

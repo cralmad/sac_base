@@ -22,6 +22,8 @@ const btnSelTodos   = document.getElementById('rr-btn-sel-todos');
 const btnDesTodos   = document.getElementById('rr-btn-des-todos');
 const erroCarroEl = document.getElementById('rr-carro-erro');
 const selAgrupamento = document.getElementById('rr-agrupamento');
+const chkApenasEntregasVolumeConf = document.getElementById('rr-apenas-entregas-volume-conf');
+const chkOcultarRecolhas = document.getElementById('rr-ocultar-recolhas');
 const tituloAgrup = document.getElementById('rr-titulo-agrup');
 const resultado  = document.getElementById('rr-resultado');
 const loader     = document.getElementById('rr-loader');
@@ -825,6 +827,8 @@ function montarFiltrosRotas() {
     carro: inpCarro.value.trim(),
     motoristas: getMultiSelectValues(selMotoristas),
     agrupamento: selAgrupamento.value || 'carro',
+    apenas_entregas_volume_conf: !!chkApenasEntregasVolumeConf?.checked,
+    ocultar_recolhas: !!chkOcultarRecolhas?.checked,
   };
 }
 
